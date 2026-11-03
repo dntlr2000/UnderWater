@@ -1,52 +1,37 @@
 ﻿using Photon.Pun;
-using System.Collections;
 using UnityEngine;
 
 public class SellBox : OpenableStorageBox
 {
     [Header("SellBox Options")]
-    public float sellTimer = 60f; //판매 대기 시간
-    public float passedTime = 0f; //판매 경과 시간
+    [Min(1f), Tooltip("첫 입고부터 판매까지의 게임 시간(초)")]
+    public float sellDelayGameSeconds = 3600f;
 
-    // 기존 판매 주기를 유지하며 방장에서만 타이머를 진행합니다.
+    // 공통 시계가 예정 시각에 도달하면 방장만 판매하며 시간 건너뛰기도 같은 비교로 반영합니다.
     void Update()
     {
-        //방장만 연산 & 데이터 로드 전에는 대기 (Null 에러 방지)
-        if (!PhotonNetwork.IsMasterClient || storageData == null || storageData.id == null) return;
-
-        //상자에 아이템이 하나라도 있는지 확인
-        bool hasItem = !storageData.CheckInventoryEmpty();
-
-        //아이템이 있다면 타이머를 굴리고, 없다면 즉시 초기화
-        if (hasItem)
-        {
-            passedTime += Time.deltaTime;
-
-            // 타이머가 다 되면 판매!
-            if (passedTime >= sellTimer)
-            {
-                SellItems();
-            }
-        }
-        else
-        {
-            passedTime = 0f;
-        }
+        var clock = GameTimeManager.Instance;
+        if (!PhotonNetwork.IsMasterClient || !IsStorageReady || clock?.IsClockReady != true || SaleDueGameSeconds <= 0d) return;
+        if (clock.ElapsedGameSeconds >= SaleDueGameSeconds) SellItems();
     }
 
-    // 출고 응답을 기다리는 물건은 판매하지 않고 확정 뒤 다음 판매 주기에 처리합니다.
+    // 진행 중 거래가 끝난 뒤 보이는 묶음과 숨겨진 재고를 같은 정산으로 일괄 판매합니다.
     public void SellItems()
     {
         var service = RewardDeliveryService.Instance;
-        if (!PhotonNetwork.IsMasterClient || service == null || service.HasReservedWithdrawals(boxName) ||
-            !service.TryGetBoxSnapshot(this, out var data, out int revision)) return;
+        if (!PhotonNetwork.IsMasterClient || service == null || service.HasReservedWithdrawals(boxName) || service.HasPreparedDeposit(boxName) ||
+            !service.TryGetBoxState(this, out var state, out int revision)) return;
+        var data = state.items;
+        if (data.CheckInventoryEmpty()) return;
         int inventoryLength = data.id.Length;
-
+        long proceeds = data.money;
+        for (int i = 0; i < inventoryLength; i++)
+            if (data.id[i] >= 0) proceeds += (long)ItemDatabase.Instance.getPrice(data.id[i]) * data.quantity[i];
+        if (proceeds < 0 || proceeds > int.MaxValue) return;
+        data.money = (int)proceeds;
         for (int i = 0; i < inventoryLength; i++)
         {
             if (data.id[i] == -1) continue;
-
-            data.money += ItemDatabase.Instance.getPrice(data.id[i]) * data.quantity[i];
 
             //슬롯 초기화
             data.id[i] = -1;
@@ -54,9 +39,10 @@ public class SellBox : OpenableStorageBox
             data.durability[i] = -1f;
         }
 
-        //타이머 초기화 및 네트워크 동기화
-        if (!service.PublishBox(this, revision, data)) return;
-        passedTime = 0f;
+        // 재고·표시 목록·판매 기한을 판매금과 같은 변경에 포함하여 중복 정산을 막습니다.
+        state.sellQueue.visible.Clear();
+        state.sellQueue.saleDueGameSeconds = 0d;
+        if (!service.PublishBoxState(this, revision, state)) return;
         Debug.Log($"[SellBox] 아이템 자동 판매 완료! 현재 창고 돈: {storageData.money}G");
     }
 }

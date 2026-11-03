@@ -10,6 +10,8 @@ public class OpenableStorageBox : InteractableObject
     public bool interactable = true;
     public event Action<OpenableStorageBox> StorageChanged;
     protected InventoryData storageData;
+    private SellBoxQueueData sellQueue;
+    protected double SaleDueGameSeconds => sellQueue?.saleDueGameSeconds ?? 0d;
     public bool IsStorageReady { get; private set; }
     private Coroutine initialization;
 
@@ -68,6 +70,8 @@ public class OpenableStorageBox : InteractableObject
     // 공유 원본으로 입고를 계산하고 기준 버전이 유지된 경우에만 확정합니다.
     public bool TryDepositItem(int itemID, int quantity, float durability)
     {
+        // 판매 상자는 원본 차감 영수증과 표시 묶음을 함께 확정하는 전용 경로를 사용합니다.
+        if (this is SellBox) return false;
         var service = RewardDeliveryService.Instance;
         if (!PhotonNetwork.IsMasterClient || service == null || !service.TryGetBoxSnapshot(this, out var data, out int revision)) return false;
         var delivery = new RewardDelivery { deliveryId = "deposit/" + Guid.NewGuid().ToString("N"),
@@ -105,14 +109,24 @@ public class OpenableStorageBox : InteractableObject
         ApplySharedStorage(JsonUtility.FromJson<InventoryData>(jsonData));
     }
 
-    // 공유 상태를 실제 상자와 저장 캐시에 복사하고 구독 중인 화면에 변경을 알립니다.
+    // 구형 데이터 적용 진입점도 이미 받은 판매 표시 목록을 유지합니다.
     public void ApplySharedStorage(InventoryData data)
     {
+        ApplySharedStorage(new BoxSaveData { boxId = boxName, items = data, sellQueue = sellQueue });
+    }
+
+    // 실제 재고와 판매 표시 순서를 함께 적용하고 저장 캐시와 열린 UI를 갱신합니다.
+    public void ApplySharedStorage(BoxSaveData state)
+    {
+        var data = state?.items;
         if (data?.id == null || data.quantity?.Length != data.id.Length || data.durability?.Length != data.id.Length ||
-            RewardDeliveryService.FindBox(boxName, false) != this) return;
-        storageData = JsonUtility.FromJson<InventoryData>(JsonUtility.ToJson(data));
+            state.boxId != boxName || RewardDeliveryService.FindBox(boxName, false) != this ||
+            (this is SellBox && state.sellQueue?.IsValid(data) != true)) return;
+        var copy = JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(state));
+        storageData = copy.items;
+        sellQueue = copy.sellQueue;
         IsStorageReady = true;
-        SaveManager.Instance?.UpdateBoxCache(boxName, storageData);
+        SaveManager.Instance?.UpdateBoxCache(copy);
         StorageChanged?.Invoke(this);
     }
 
@@ -120,7 +134,7 @@ public class OpenableStorageBox : InteractableObject
     public bool RefreshSharedStorage()
     {
         var service = RewardDeliveryService.Instance;
-        if (service == null || !service.TryGetBoxSnapshot(this, out var data, out _)) return false;
+        if (service == null || !service.TryGetBoxState(this, out var data, out _)) return false;
         ApplySharedStorage(data);
         return true;
     }

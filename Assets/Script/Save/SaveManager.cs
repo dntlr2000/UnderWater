@@ -59,10 +59,11 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
 
     public static event Action<string> OnSaveDataChanged;
     private Dictionary<string, PlayerData> runtimePlayerCache = new();
-    private Dictionary<string, InventoryData> runtimeBoxCache = new();
+    private Dictionary<string, BoxSaveData> runtimeBoxCache = new();
 
     public float autoSaveInterval = 5f;
     private float timer;
+    private bool sleepSaveDeferred;
     private AuthManager AuthMngr => AuthManager.Instance;
 
     public string inGameSceneName = "SampleScene";
@@ -84,9 +85,12 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         }
     }
 
+    // 기존 자동 저장 간격을 유지하고 취침 정산 때문에 보류된 요청을 먼저 재개합니다.
     private void Update()
     {
         if (!PhotonNetwork.IsMasterClient || !PhotonNetwork.InRoom) return;
+
+        if ((sleepSaveDeferred || SleepManager.Instance?.HasDeferredSaveRequest == true) && SleepManager.Instance?.IsSettling != true) SaveGame();
 
         if (SceneManager.GetActiveScene().name == inGameSceneName)
         {
@@ -126,6 +130,7 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
 
     #region SaveData Get/Set Logic
 
+    // 저장 캐시 교체 시 공통 시계의 저장 참조도 새 객체로 연결합니다.
     public void SetCurrentSave(SaveData save, bool isLoaded = true)
     {
         currentSave = save;
@@ -133,11 +138,13 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         isGameLoadedFromSave = isLoaded;
 
         RefreshRuntimeCache();
+        GameTimeManager.Instance?.RebindSaveData(save?.worldProgress?.timeData);
         Debug.Log($"[SaveManager] SaveData 설정 완료. (Room: {save?.roomName ?? "NULL"})");
     }
 
     public SaveData GetCurrentSave() => currentSave;
 
+    // 저장을 불러올 때 플레이어 캐시와 판매 표시 순서를 포함한 전체 상자 캐시를 복원합니다.
     private void RefreshRuntimeCache()
     {
         runtimePlayerCache.Clear();
@@ -156,7 +163,7 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
             foreach (var box in currentSave.storageBoxes)
             {
                 if (box != null && !string.IsNullOrEmpty(box.boxId))
-                    runtimeBoxCache[box.boxId] = box.items;
+                    runtimeBoxCache[box.boxId] = JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(box));
             }
         }
     }
@@ -254,7 +261,7 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
 
     #region Game Save Logic
 
-    // 방장만 최신 공용/개인 진행과 월드 상태를 함께 저장합니다.
+    // 방장만 저장하며 취침 정산 중 요청은 모든 기상 결과 반영 뒤 재개합니다.
     public void SaveGame()
     {
         if (SceneManager.GetActiveScene().name != inGameSceneName)
@@ -264,6 +271,12 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         }
 
         if (!PhotonNetwork.IsMasterClient) return;
+        if (SleepManager.Instance?.IsSettling == true)
+        {
+            sleepSaveDeferred = true;
+            SleepManager.Instance.DeferSaveRequest();
+            return;
+        }
         var saveAuth = FindAnyObjectByType<AuthManager>();
         if (saveAuth == null || string.IsNullOrEmpty(saveAuth.currentUserId)) return;
         // 방장 교체 중에는 참가자의 최신 인벤토리를 받은 뒤 저장합니다.
@@ -281,7 +294,10 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         SaveData data = CollectSaveData();
         if (data != null)
         {
+            GameTimeManager.Instance?.SynchronizeSaveData();
             SaveSystem.Save(data, AuthMngr.currentUserId);
+            sleepSaveDeferred = false;
+            SleepManager.Instance?.CompleteDeferredSave();
         }
     }
 
@@ -299,7 +315,7 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
 
         foreach (var kvp in runtimeBoxCache)
         {
-            currentSave.storageBoxes.Add(new BoxSaveData { boxId = kvp.Key, items = kvp.Value });
+            currentSave.storageBoxes.Add(JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(kvp.Value)));
         }
 
         currentSave.worldEntities = new List<EntitySaveData>();
@@ -330,17 +346,32 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         return currentSave;
     }
 
+    // 기존 재고 조회 API는 유지하며 표시 목록을 가진 전체 상자 캐시에서 재고만 반환합니다.
     public InventoryData GetBoxData(string boxId)
     {
         if (runtimeBoxCache.ContainsKey(boxId))
-            return runtimeBoxCache[boxId];
+            return runtimeBoxCache[boxId].items;
         return null;
     }
 
+    // 신규 거래는 전체 상자 복사본을 사용해 표시 목록까지 같은 버전으로 변경합니다.
+    public BoxSaveData GetBoxState(string boxId) => runtimeBoxCache.TryGetValue(boxId, out var data)
+        ? JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(data)) : null;
+
+    // 일반 창고의 기존 호출이 판매 상자 표시 목록을 지우지 않도록 재고 부분만 교체합니다.
     public void UpdateBoxCache(string boxId, InventoryData data)
     {
         if (string.IsNullOrEmpty(boxId) || data == null) return;
-        runtimeBoxCache[boxId] = data; // 캐시에 덮어쓰기 (나중에 자동 저장 시 파일에 기록됨)
+        if (!runtimeBoxCache.TryGetValue(boxId, out var box)) box = new BoxSaveData { boxId = boxId };
+        box.items = JsonUtility.FromJson<InventoryData>(JsonUtility.ToJson(data));
+        runtimeBoxCache[boxId] = box;
+    }
+
+    // 재고와 표시 순서를 함께 복사해 저장 수집 과정에서 FIFO 기록이 누락되지 않게 합니다.
+    public void UpdateBoxCache(BoxSaveData data)
+    {
+        if (data == null || string.IsNullOrEmpty(data.boxId) || data.items == null) return;
+        runtimeBoxCache[data.boxId] = JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(data));
     }
 
     #endregion

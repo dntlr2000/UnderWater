@@ -16,6 +16,8 @@ public class RewardDeliveryService : MonoBehaviour
     private bool wasMaster;
     private int processedFrame = -1;
     private readonly Dictionary<string, float> retryAt = new();
+    private readonly Dictionary<string, float> depositRetryAt = new();
+    private string localDepositRequest;
     private static readonly HashSet<string> duplicateBoxWarnings = new();
     private string observedSaveId;
     private readonly HashSet<string> announced = new();
@@ -55,6 +57,7 @@ public class RewardDeliveryService : MonoBehaviour
         {
             wasMaster = master;
             retryAt.Clear();
+            depositRetryAt.Clear();
             RequestProcessing();
         }
         if (!master || bridge.IsRecoveringPlayerStates) return;
@@ -78,6 +81,7 @@ public class RewardDeliveryService : MonoBehaviour
         try
         {
             if (RegisterJobClaims()) manager.CommitDeliveryChanges();
+            ProcessSellBoxDeposits(now);
             var confirmed = bridge.ReadRoomState(SaveId)?.rewards?.deliveries;
             if (confirmed == null) return;
             foreach (string id in State.deliveries.Where(d => d.status == RewardDeliveryStatus.Pending).Select(d => d.deliveryId).ToList())
@@ -111,6 +115,7 @@ public class RewardDeliveryService : MonoBehaviour
         SameText(local.deliveryId, confirmed.deliveryId) && SameText(local.questId, confirmed.questId) &&
         SameText(local.recipientPlayerId, confirmed.recipientPlayerId) && SameText(local.mailboxId, confirmed.mailboxId) &&
         SameText(local.sourceBoxId, confirmed.sourceBoxId) && SameText(local.sourceFieldId, confirmed.sourceFieldId) &&
+        SameText(local.sourceEntryId, confirmed.sourceEntryId) &&
         local.sourceSlot == confirmed.sourceSlot && local.rewardType == confirmed.rewardType && local.destination == confirmed.destination &&
         local.itemId == confirmed.itemId && local.amount == confirmed.amount && local.durability.Equals(confirmed.durability);
 
@@ -312,6 +317,8 @@ public class RewardDeliveryService : MonoBehaviour
     // 출고 수량을 예약하고 동일 플레이어의 중복 클릭을 진행 중 한 건으로 제한합니다.
     public bool RequestWithdrawal(OpenableStorageBox box, string recipientId, int slot, int amount, bool money)
     {
+        // 판매 상자 아이템은 표시 기록 ID를 확인하는 전용 요청으로만 꺼낼 수 있습니다.
+        if (!money && box is SellBox) return false;
         if (!IsReady || !manager.CanWriteMain || bridge.IsRecoveringPlayerStates || amount <= 0 || string.IsNullOrEmpty(recipientId) ||
             !TryGetBoxSnapshot(box, out var data, out _)) return false;
         if (State.deliveries.Any(d => d.status == RewardDeliveryStatus.Pending && d.sourceBoxId == box.boxName &&
@@ -337,12 +344,13 @@ public class RewardDeliveryService : MonoBehaviour
         return true;
     }
 
-    // 성공 영수증이 있는 출고만 원본 수량에서 차감합니다.
+    // 성공 출고만 원본에서 차감하고 마지막 아이템을 회수하면 판매 기한도 함께 지웁니다.
     private bool CommitWithdrawal(RewardDelivery delivery)
     {
         var savedBox = State.boxes.FirstOrDefault(b => b.boxId == delivery.sourceBoxId);
         if (savedBox?.items == null) return false;
-        var data = JsonUtility.FromJson<InventoryData>(JsonUtility.ToJson(savedBox.items));
+        var updated = JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(savedBox));
+        var data = updated.items;
         if (delivery.rewardType == RewardType.Money)
         {
             if (data.money < delivery.amount) return false;
@@ -354,8 +362,11 @@ public class RewardDeliveryService : MonoBehaviour
             if (slot < 0 || slot >= data.id.Length || data.id[slot] != delivery.itemId || data.quantity[slot] < delivery.amount) return false;
             data.RemoveItem(slot, delivery.amount);
             if (data.id[slot] == -1) data.durability[slot] = -1f;
+            updated.sellQueue?.CompleteWithdrawal(delivery.sourceEntryId, slot, delivery.amount);
         }
-        PutBox(delivery.sourceBoxId, data);
+        if (updated.sellQueue != null && !updated.sellQueue.IsValid(data)) return false;
+        if (updated.sellQueue != null && data.CheckInventoryEmpty()) updated.sellQueue.saleDueGameSeconds = 0d;
+        PutBoxState(updated);
         return true;
     }
 
@@ -363,16 +374,221 @@ public class RewardDeliveryService : MonoBehaviour
     public bool HasReservedWithdrawals(string boxId) => IsReady && State.deliveries.Any(d =>
         d.status == RewardDeliveryStatus.Pending && d.sourceBoxId == boxId);
 
-    // 공유 상태가 없는 상자만 저장 캐시로 초기화하며 이후에는 공유 데이터를 실제 상자에 적용합니다.
+    // 미확정 입고가 확보한 공간은 다른 입고와 판매가 사용하지 않습니다.
+    public bool HasPreparedDeposit(string boxId) => IsReady && State.sellBoxDeposits != null &&
+        State.sellBoxDeposits.Any(d => d.boxId == boxId && d.status == SellBoxDepositStatus.Prepared);
+
+    // 현재 인벤토리 스냅샷으로 입고를 요청하고 승인 전에는 아이템을 차감하지 않습니다.
+    public bool RequestSellBoxDeposit(SellBox box, int sourceSlot, int amount)
+    {
+        var inventory = Inventory.Local;
+        if (!IsReady || !PhotonNetwork.InRoom || inventory == null || Player.localPlayer == null ||
+            FindBox(box?.boxName) != box || box == null || !string.IsNullOrEmpty(localDepositRequest) ||
+            State.sellBoxDeposits.Any(d => d.playerId == QuestNetworkBridge.LocalPlayerId && d.status == SellBoxDepositStatus.Prepared))
+        { OnNotice?.Invoke("판매 상자가 준비 중이거나 입고를 처리하고 있습니다."); return false; }
+        if (sourceSlot < 0 || sourceSlot >= inventory.NormalSlotCount || amount <= 0 ||
+            inventory.GetItemID(sourceSlot) < 0 || inventory.GetQuantity(sourceSlot) < amount) return false;
+        localDepositRequest = SaveId + "/sell-deposit/" + Guid.NewGuid().ToString("N");
+        bridge.RequestSellBoxDeposit(localDepositRequest, box.boxName, sourceSlot, amount,
+            Player.localPlayer.CaptureQuestPlayerState(inventory));
+        return true;
+    }
+
+    // 방장은 재고 공간을 먼저 예약하며 같은 상자의 미완료 입고와 공간 경합을 막습니다.
+    public void AcceptSellBoxDeposit(string requestId, string boxId, int sourceSlot, int amount, PlayerData sender)
+    {
+        if (!IsReady || !manager.CanWriteMain || bridge.IsRecoveringPlayerStates || sender?.items == null ||
+            string.IsNullOrEmpty(sender.playerId) || string.IsNullOrEmpty(requestId)) return;
+        if (State.sellBoxDeposits.Any(d => d.requestId == requestId)) { RequestProcessing(); return; }
+        var record = new SellBoxDepositRecord { requestId = requestId, boxId = boxId, playerId = sender.playerId,
+            sourceSlot = sourceSlot, amount = amount, status = SellBoxDepositStatus.Rejected,
+            message = "상자 또는 입고할 아이템 상태가 변경되었습니다. 다시 시도해 주세요." };
+        var source = sender.items;
+        var box = FindBox(boxId) as SellBox;
+        if (HasPreparedDeposit(boxId) || State.sellBoxDeposits.Any(d => d.playerId == sender.playerId && d.status == SellBoxDepositStatus.Prepared))
+            record.message = "다른 입고를 처리 중입니다. 잠시 후 다시 시도해 주세요.";
+        else if (box != null && source.id != null && source.quantity?.Length == source.id.Length &&
+            source.durability?.Length == source.id.Length && sourceSlot >= 0 && sourceSlot < Math.Min(25, source.id.Length) &&
+            amount > 0 && source.quantity[sourceSlot] >= amount &&
+            TryGetBoxState(box, out var target, out _) && target.sellQueue?.IsValid(target.items) == true)
+        {
+            record.itemId = source.id[sourceSlot];
+            record.durability = source.durability[sourceSlot];
+            var item = ItemDatabase.Instance?.GetItem(record.itemId);
+            record.boxSlot = item == null ? -1 : SellBoxQueueData.FindDepositSlot(target.items, record.itemId, amount, record.durability, item.sigularity);
+            if (record.boxSlot >= 0) { record.status = SellBoxDepositStatus.Prepared; record.message = ""; }
+            else record.message = "판매 상자의 실제 보관 공간이 부족하거나 수량이 올바르지 않습니다.";
+        }
+        State.sellBoxDeposits.Add(record);
+        manager.CommitDeliveryChanges();
+    }
+
+    // 방에 확정된 예약만 전달하고 기존 차감 영수증이 있으면 재차감 없이 복구합니다.
+    private void ProcessSellBoxDeposits(float now)
+    {
+        var confirmed = bridge.ReadRoomState(SaveId)?.rewards?.sellBoxDeposits;
+        if (confirmed == null) return;
+        foreach (string id in State.sellBoxDeposits.Where(d => d.status == SellBoxDepositStatus.Prepared).Select(d => d.requestId).ToList())
+        {
+            var deposit = State.sellBoxDeposits.First(d => d.requestId == id);
+            if (!MatchesConfirmedDeposit(deposit, confirmed.FirstOrDefault(d => d.requestId == id))) continue;
+            var cached = SaveManager.Instance.GetCurrentSave()?.players?.FirstOrDefault(p => p.playerId == deposit.playerId);
+            if (cached?.items?.appliedSellBoxDepositIds?.Contains(id) == true)
+            { AcceptSellBoxDepositResult(id, RewardReceiveResult.Success, cached, deposit.playerId); continue; }
+            if (cached?.items?.rejectedSellBoxDepositIds?.Contains(id) == true)
+            { AcceptSellBoxDepositResult(id, RewardReceiveResult.Rejected, cached, deposit.playerId); continue; }
+            if (depositRetryAt.TryGetValue(id, out float retry) && now < retry) { nextScan = Math.Min(nextScan, retry); continue; }
+            depositRetryAt[id] = now + 1f;
+            var player = PhotonNetwork.PlayerList.FirstOrDefault(p => QuestNetworkBridge.PlayerId(p) == deposit.playerId && !p.IsInactive);
+            if (player != null) bridge.SendSellBoxDepositOffer(player.ActorNumber, id);
+        }
+        foreach (string id in depositRetryAt.Keys.ToList())
+            if (!State.sellBoxDeposits.Any(d => d.requestId == id && d.status == SellBoxDepositStatus.Prepared)) depositRetryAt.Remove(id);
+    }
+
+    // 최신 공유 버전 번호 대신 해당 입고의 예약 내용이 확정되었는지 비교합니다.
+    private static bool MatchesConfirmedDeposit(SellBoxDepositRecord local, SellBoxDepositRecord confirmed) =>
+        local != null && confirmed != null && local.status == SellBoxDepositStatus.Prepared && confirmed.status == SellBoxDepositStatus.Prepared &&
+        SameText(local.requestId, confirmed.requestId) && SameText(local.boxId, confirmed.boxId) && SameText(local.playerId, confirmed.playerId) &&
+        local.sourceSlot == confirmed.sourceSlot && local.boxSlot == confirmed.boxSlot && local.itemId == confirmed.itemId &&
+        local.amount == confirmed.amount && local.durability.Equals(confirmed.durability);
+
+    // 승인된 원본 슬롯을 현재 상태와 다시 비교한 뒤 차감 결과와 영수증을 전송합니다.
+    public void ReceiveSellBoxDepositOffer(string requestId)
+    {
+        if (!IsReady || Inventory.Local == null || Player.localPlayer == null) return;
+        var local = State.sellBoxDeposits.FirstOrDefault(d => d.requestId == requestId);
+        var confirmed = bridge.ReadRoomState(SaveId)?.rewards?.sellBoxDeposits?.FirstOrDefault(d => d.requestId == requestId);
+        if (!MatchesConfirmedDeposit(local, confirmed) || local.playerId != QuestNetworkBridge.LocalPlayerId) return;
+        var result = Inventory.Local.TryApplySellBoxDebit(local);
+        if (result != RewardReceiveResult.NotReady)
+            bridge.SendSellBoxDepositResult(requestId, result, Player.localPlayer.CaptureQuestPlayerState(Inventory.Local));
+    }
+
+    // 차감 영수증을 확인한 뒤 첫 판매 기한과 재고·표시 순서·완료 기록을 함께 확정합니다.
+    public void AcceptSellBoxDepositResult(string requestId, RewardReceiveResult result, PlayerData player, string senderId)
+    {
+        if (!IsReady || !manager.CanWriteMain || bridge.IsRecoveringPlayerStates || player?.items == null) return;
+        var record = State.sellBoxDeposits.FirstOrDefault(d => d.requestId == requestId);
+        if (record == null || record.status != SellBoxDepositStatus.Prepared || record.playerId != senderId) return;
+        if (result == RewardReceiveResult.Success && player.items.appliedSellBoxDepositIds?.Contains(requestId) == true)
+        {
+            var clock = GameTimeManager.Instance;
+            var box = FindBox(record.boxId) as SellBox;
+            if (clock?.IsClockReady != true || box == null) return;
+            var current = State.boxes.FirstOrDefault(b => b.boxId == record.boxId);
+            var updated = current == null ? null : JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(current));
+            if (!SellBoxQueueData.ApplyDeposit(updated, record)) return;
+            updated.sellQueue.UpdateSaleDeadline(updated.items, clock.ElapsedGameSeconds, box.sellDelayGameSeconds);
+            PutBoxState(updated);
+            record.status = SellBoxDepositStatus.Committed;
+            record.message = "판매 상자에 아이템을 넣었습니다.";
+        }
+        else if (result == RewardReceiveResult.Rejected && player.items.rejectedSellBoxDepositIds?.Contains(requestId) == true)
+        {
+            record.status = SellBoxDepositStatus.Rejected;
+            record.message = "입고할 아이템이 변경되어 취소했습니다.";
+        }
+        else return;
+        depositRetryAt.Remove(requestId);
+        // 캐시에 저장된 객체를 다시 병합할 수 있으므로 공유 참조를 먼저 분리합니다.
+        var snapshot = JsonUtility.FromJson<PlayerData>(JsonUtility.ToJson(player));
+        snapshot.playerId = senderId;
+        SaveManager.Instance.UpdatePlayerCache(snapshot);
+        PutRecipient(snapshot);
+        manager.CommitDeliveryChanges();
+    }
+
+    // 완료가 방에 확정된 뒤에만 로컬 중복 클릭 잠금을 풀고 결과를 알립니다.
+    public void ObserveConfirmedSellBoxDeposits(RewardDeliveryState confirmed)
+    {
+        if (string.IsNullOrEmpty(localDepositRequest)) return;
+        var record = confirmed?.sellBoxDeposits?.FirstOrDefault(d => d.requestId == localDepositRequest && d.playerId == QuestNetworkBridge.LocalPlayerId);
+        if (record == null || record.status == SellBoxDepositStatus.Prepared) return;
+        localDepositRequest = null;
+        OnNotice?.Invoke(record.message);
+    }
+
+    // 판매 상자 출고는 화면 인덱스가 아닌 고정 입고 ID를 같은 요청 ID로 전달합니다.
+    public bool RequestSellBoxWithdrawal(SellBox box, string entryId, int amount)
+    {
+        if (!IsReady || !PhotonNetwork.InRoom || box == null || FindBox(box.boxName) != box || string.IsNullOrEmpty(entryId) || amount <= 0) return false;
+        bridge.RequestSellBoxWithdrawal(SaveId + "/sell-withdraw/" + Guid.NewGuid().ToString("N"), box.boxName, entryId, amount);
+        return true;
+    }
+
+    // 현재 보이는 입고만 예약하되 승인 뒤 밀려 숨겨져도 기존 회수는 끝까지 완료합니다.
+    public bool AcceptSellBoxWithdrawal(string requestId, string boxId, string entryId, int amount, string playerId)
+    {
+        if (!IsReady || !manager.CanWriteMain || bridge.IsRecoveringPlayerStates || string.IsNullOrEmpty(requestId) || amount <= 0) return false;
+        var existing = FindDelivery(requestId);
+        if (existing != null) return existing.recipientPlayerId == playerId && existing.sourceBoxId == boxId && existing.sourceEntryId == entryId;
+        var box = FindBox(boxId) as SellBox;
+        if (!TryGetBoxState(box, out var state, out _) || state.sellQueue?.IsValid(state.items) != true) return false;
+        var entry = state.sellQueue.visible.FirstOrDefault(e => e.entryId == entryId);
+        if (entry == null || string.IsNullOrEmpty(playerId)) return false;
+        var reserved = State.deliveries.Where(d => d.status == RewardDeliveryStatus.Pending && d.sourceBoxId == boxId && d.rewardType == RewardType.Item).ToList();
+        if (reserved.Any(d => d.sourceEntryId == entryId && d.recipientPlayerId == playerId) ||
+            (long)entry.amount - reserved.Where(d => d.sourceEntryId == entryId || (string.IsNullOrEmpty(d.sourceEntryId) && d.sourceSlot == entry.sourceSlot)).Sum(d => (long)d.amount) < amount ||
+            (long)state.items.quantity[entry.sourceSlot] - reserved.Where(d => d.sourceSlot == entry.sourceSlot).Sum(d => (long)d.amount) < amount) return false;
+        State.deliveries.Add(new RewardDelivery { deliveryId = requestId, sourceBoxId = boxId, sourceEntryId = entryId,
+            sourceSlot = entry.sourceSlot, itemId = entry.itemId, amount = amount, durability = entry.durability,
+            recipientPlayerId = playerId, rewardType = RewardType.Item, destination = RewardDestination.PlayerInventory });
+        manager.CommitDeliveryChanges();
+        return true;
+    }
+
+    // 네 개의 표시 묶음을 유지하면서 예약된 수량만 회수 가능 수량에서 제외합니다.
+    public List<SellBoxQueueEntry> GetVisibleSellBoxEntries(string boxId)
+    {
+        var queue = IsReady ? State.boxes.FirstOrDefault(b => b.boxId == boxId)?.sellQueue : null;
+        if (queue?.visible == null) return new();
+        var result = JsonUtility.FromJson<SellBoxQueueData>(JsonUtility.ToJson(queue)).visible;
+        foreach (var entry in result)
+        {
+            long reserved = State.deliveries.Where(d => d.status == RewardDeliveryStatus.Pending && d.sourceBoxId == boxId &&
+                d.rewardType == RewardType.Item && (d.sourceEntryId == entry.entryId || (string.IsNullOrEmpty(d.sourceEntryId) && d.sourceSlot == entry.sourceSlot))).Sum(d => (long)d.amount);
+            entry.amount = (int)Math.Max(0L, entry.amount - reserved);
+        }
+        return result;
+    }
+
+    // 공유 상태를 우선 복원하고 판매 기한이 없는 옛 재고만 준비된 공통 시각부터 대기시킵니다.
     public bool InitializeBox(OpenableStorageBox box)
     {
         if (!IsReady || box == null || FindBox(box.boxName, false) != box) return false;
+        var sellBox = box as SellBox;
+        var clock = GameTimeManager.Instance;
+        if (sellBox != null && clock?.IsClockReady != true) return false;
         var entry = State.boxes.FirstOrDefault(b => b.boxId == box.boxName);
-        if (entry?.items?.id != null) { box.ApplySharedStorage(entry.items); return true; }
+        if (entry?.items?.id != null)
+        {
+            if (sellBox != null)
+            {
+                var updated = JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(entry));
+                bool changed = updated.sellQueue == null;
+                updated.sellQueue ??= SellBoxQueueData.FromLegacy(box.boxName, updated.items);
+                changed |= updated.sellQueue.UpdateSaleDeadline(updated.items, clock.ElapsedGameSeconds, sellBox.sellDelayGameSeconds);
+                if (changed)
+                {
+                    if (!manager.CanWriteMain || bridge.IsRecoveringPlayerStates) return false;
+                    PutBoxState(updated);
+                    manager.CommitDeliveryChanges();
+                    entry = updated;
+                }
+            }
+            box.ApplySharedStorage(entry);
+            return true;
+        }
         if (!manager.CanWriteMain || bridge.IsRecoveringPlayerStates) return false;
-        var initial = SaveManager.Instance.GetBoxData(box.boxName);
-        if (initial?.id == null) { initial = new InventoryData(); initial.GenerateData(); }
-        PutBox(box.boxName, initial);
+        var initial = SaveManager.Instance.GetBoxState(box.boxName) ?? new BoxSaveData { boxId = box.boxName };
+        if (initial.items?.id == null) { initial.items = new InventoryData(); initial.items.GenerateData(); }
+        if (sellBox != null)
+        {
+            initial.sellQueue ??= SellBoxQueueData.FromLegacy(box.boxName, initial.items);
+            initial.sellQueue.UpdateSaleDeadline(initial.items, clock.ElapsedGameSeconds, sellBox.sellDelayGameSeconds);
+        }
+        PutBoxState(initial);
         manager.CommitDeliveryChanges();
         return true;
     }
@@ -393,9 +609,37 @@ public class RewardDeliveryService : MonoBehaviour
     // 상점의 잔액·거래 기록과 같은 Commit에 묶을 수 있도록 검증된 변경만 공유 상태에 준비합니다.
     public bool TryStageBoxChange(OpenableStorageBox box, int expectedRevision, InventoryData data)
     {
+        if (!TryGetBoxState(box, out var updated, out _)) return false;
+        updated.items = data;
+        return TryStageBoxState(box, expectedRevision, updated);
+    }
+
+    // 전체 상태 복사본을 반환하여 재고와 표시 순서가 같은 기준 버전을 사용하게 합니다.
+    public bool TryGetBoxState(OpenableStorageBox box, out BoxSaveData data, out int revision)
+    {
+        data = null;
+        revision = -1;
+        if (!IsReady || box == null || FindBox(box.boxName) != box) return false;
+        var source = State.boxes.FirstOrDefault(b => b.boxId == box.boxName);
+        if (source?.items?.id == null) return false;
+        data = JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(source));
+        revision = manager.SharedRevision;
+        return true;
+    }
+
+    // 출고 예약과 FIFO 수량을 검사한 뒤 전체 상자를 같은 공유 변경에 준비합니다.
+    private bool TryStageBoxState(OpenableStorageBox box, int expectedRevision, BoxSaveData updated)
+    {
+        var data = updated?.items;
         if (!IsReady || !manager.CanWriteMain || bridge.IsRecoveringPlayerStates || expectedRevision != manager.SharedRevision ||
+            box == null || updated?.boxId != box.boxName ||
             data?.id == null || data.quantity?.Length != data.id.Length || data.durability?.Length != data.id.Length ||
             !TryGetBoxSnapshot(box, out var current, out _) || current.id.Length != data.id.Length) return false;
+        if (box is SellBox && (updated.sellQueue == null || !updated.sellQueue.IsValid(data))) return false;
+        // 돈만 바뀌는 기존 입출금은 예약 공간에 영향이 없어 허용합니다.
+        if (HasPreparedDeposit(box.boxName) && (!data.id.SequenceEqual(current.id) || !data.quantity.SequenceEqual(current.quantity) ||
+            !data.durability.SequenceEqual(current.durability) ||
+            JsonUtility.ToJson(updated.sellQueue) != JsonUtility.ToJson(State.boxes.First(b => b.boxId == box.boxName).sellQueue))) return false;
         var reserved = State.deliveries.Where(d => d.status == RewardDeliveryStatus.Pending && d.sourceBoxId == box.boxName).ToList();
         if (reserved.Where(d => d.rewardType == RewardType.Money).Sum(d => (long)d.amount) > data.money) return false;
         foreach (var group in reserved.Where(d => d.rewardType == RewardType.Item).GroupBy(d => d.sourceSlot))
@@ -404,7 +648,15 @@ public class RewardDeliveryService : MonoBehaviour
             if (slot < 0 || slot >= data.id.Length || group.Any(d => d.itemId != data.id[slot] || !d.durability.Equals(data.durability[slot])) ||
                 group.Sum(d => (long)d.amount) > data.quantity[slot]) return false;
         }
-        PutBox(box.boxName, data);
+        PutBoxState(updated);
+        return true;
+    }
+
+    // 판매와 FIFO 변경을 재고·금액과 함께 발행합니다.
+    public bool PublishBoxState(OpenableStorageBox box, int expectedRevision, BoxSaveData data)
+    {
+        if (!TryStageBoxState(box, expectedRevision, data)) return false;
+        manager.CommitDeliveryChanges();
         return true;
     }
 
@@ -416,12 +668,12 @@ public class RewardDeliveryService : MonoBehaviour
         return true;
     }
 
-    // 우편함 지급과 출고의 원본 데이터를 공유 상태에 복사합니다.
-    private void PutBox(string boxId, InventoryData data)
+    // 원본 참조를 공유하지 않고 전체 상자 상태를 교체합니다.
+    private void PutBoxState(BoxSaveData data)
     {
-        var entry = State.boxes.FirstOrDefault(b => b.boxId == boxId);
-        if (entry == null) { entry = new BoxSaveData { boxId = boxId }; State.boxes.Add(entry); }
-        entry.items = JsonUtility.FromJson<InventoryData>(JsonUtility.ToJson(data));
+        int index = State.boxes.FindIndex(b => b.boxId == data.boxId);
+        var copy = JsonUtility.FromJson<BoxSaveData>(JsonUtility.ToJson(data));
+        if (index < 0) State.boxes.Add(copy); else State.boxes[index] = copy;
     }
 
     // 수령 직후 스냅샷보다 오래된 응답이 복원 자료를 덮지 않게 합니다.
@@ -438,12 +690,13 @@ public class RewardDeliveryService : MonoBehaviour
     {
         if (!IsReady) return;
         State.deliveries ??= new(); State.boxes ??= new(); State.recipients ??= new(); State.purchases ??= new();
+        State.sellBoxDeposits ??= new();
         bool initial = observedSaveId != SaveId;
-        if (initial) { observedSaveId = SaveId; announced.Clear(); blockedNotices.Clear(); retryAt.Clear(); }
+        if (initial) { observedSaveId = SaveId; announced.Clear(); blockedNotices.Clear(); retryAt.Clear(); depositRetryAt.Clear(); localDepositRequest = null; }
         foreach (var entry in State.boxes)
         {
-            SaveManager.Instance.UpdateBoxCache(entry.boxId, entry.items);
-            FindBox(entry.boxId, false)?.ApplySharedStorage(entry.items);
+            SaveManager.Instance.UpdateBoxCache(entry);
+            FindBox(entry.boxId, false)?.ApplySharedStorage(entry);
         }
         foreach (var recipient in State.recipients)
         {

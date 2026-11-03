@@ -435,8 +435,7 @@ public class Condition : MonoBehaviour
 
     public void RecoverFatigue(float value)
     {
-        vitality = Mathf.Max(vitality + value, 0);
-        vitality = Mathf.Min(vitality + value, 100);
+        vitality = Mathf.Clamp(vitality + value, 0f, MAX_VITALITY);
 
 
         fatigueBar.SetBarUI(vitality);

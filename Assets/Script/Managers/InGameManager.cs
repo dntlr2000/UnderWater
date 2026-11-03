@@ -28,7 +28,7 @@ public class InGameManager : MonoBehaviourPunCallbacks
         return targetPoint != null ? targetPoint.position : new Vector3(0f, 7f, 0f);
     }
 
-    // 데이터, 방, 인벤토리, 플레이어 순서로 준비한 뒤 퀘스트를 단 한 번 초기화합니다.
+    // 데이터와 플레이어를 복원한 뒤 퀘스트·공유 시계·수면 관리자 순서로 초기화합니다.
     IEnumerator Start()
     {
         yield return new WaitUntil(() => SaveManager.Instance != null && DataLoader.Instance != null);
@@ -50,10 +50,17 @@ public class InGameManager : MonoBehaviourPunCallbacks
         // Instantiate 직후의 Start 작업이 마무리된 다음 복원된 인벤토리로 초기화합니다.
         yield return null;
         QuestManager.Instance.InitializeForSession(Player.localPlayer, SaveManager.Instance.GetCurrentSave(), loaded);
+        TimeSaveData timeData = SaveManager.Instance.GetCurrentSave().worldProgress.timeData;
+        // 새 게임 또는 불러온 세이브에 포함된 시간 객체를 가져옵니다.
+
+        GameTimeManager.Instance.InitializeForSession(timeData);
+        // 참가자는 방장의 기준 시각을 받은 뒤 전원 취침 판정에 참여합니다.
+        yield return new WaitUntil(() => GameTimeManager.Instance.IsClockReady);
+        SleepManager.Instance.InitializeForSession(Player.localPlayer);
     }
 
-    // 기존 플레이어 생성과 상태 복원만 수행하며 퀘스트 초기화는 Start에서 이어갑니다.
-    void SpawnPlayer()
+        // 기존 플레이어 생성과 상태 복원만 수행하며 퀘스트 초기화는 Start에서 이어갑니다.
+        void SpawnPlayer()
     {
         if (isTestMode || FindAnyObjectByType<AuthManager>() == null)
         {

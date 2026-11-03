@@ -61,7 +61,7 @@ public class SaveSyncManager : MonoBehaviourPunCallbacks
             saveId = Guid.NewGuid().ToString(),
             questSaveVersion = 1,
             saveOwnerId = userId,
-            dayCount = 0,
+            //dayCount = 0,
             players = new List<PlayerData>
             {
                 new PlayerData

@@ -352,6 +352,8 @@ public class InventoryData
     public List<string> receivedDeliveryIds = new();
     public List<string> rejectedDeliveryIds = new();
     public List<string> appliedPurchaseIds = new();
+    public List<string> appliedSellBoxDepositIds = new();
+    public List<string> rejectedSellBoxDepositIds = new();
 
     public void GenerateData(int slots = 25)
     {

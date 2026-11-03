@@ -30,6 +30,18 @@ public class RewardDelivery
     public string sourceBoxId;
     public string sourceFieldId;
     public int sourceSlot = -1;
+    public string sourceEntryId; // 판매 상자의 화면 위치와 독립적인 입고 기록 ID입니다.
+}
+
+public enum SellBoxDepositStatus { Prepared, Committed, Rejected }
+
+[Serializable]
+public class SellBoxDepositRecord
+{
+    public string requestId, boxId, playerId, message;
+    public int sourceSlot, boxSlot = -1, itemId, amount;
+    public float durability;
+    public SellBoxDepositStatus status;
 }
 
 [Serializable]
@@ -40,6 +52,7 @@ public class RewardDeliveryState
     // 지급 완료와 수령 직후 인벤토리를 같은 방 스냅샷에 포함합니다.
     public List<PlayerData> recipients = new();
     public List<ShopPurchaseRecord> purchases = new();
+    public List<SellBoxDepositRecord> sellBoxDeposits = new();
 }
 
 public static class RewardInventory

@@ -179,5 +179,4 @@ MonoBehaviour:
   usingPlayerID: 0
   boxName: storageBox
   interactable: 1
-  sellTimer: 60
-  passedTime: 0
+  sellDelayGameSeconds: 3600

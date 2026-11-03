@@ -23,6 +23,8 @@ public class Player : MonoBehaviourPunCallbacks, IPunInstantiateMagicCallback
     private Vector3 initialPosition;
     private Rigidbody rb;
     private bool canContinueSwimUp;
+    private bool isPhysicsLocked;
+    private RigidbodyConstraints constraintsBeforePhysicsLock;
 
     private GameObject otherPlayer;
     private float pushRadius = 1.0f; //플레이어 끼리 미는 판정 거리
@@ -181,7 +183,7 @@ public class Player : MonoBehaviourPunCallbacks, IPunInstantiateMagicCallback
         }
 
     }
-    // 로컬 물리 위치의 물 감지를 먼저 갱신한 뒤 같은 틱에서 이동을 계산합니다.
+    // 물 감지와 스태미나 회복은 유지하고 물리 잠금 중에는 이동·중력·밀어내기를 생략합니다.
     private void FixedUpdate()
     {
         if (!photonView.IsMine)
@@ -196,22 +198,26 @@ public class Player : MonoBehaviourPunCallbacks, IPunInstantiateMagicCallback
             SetUnderwater(buoyancyController.IsInWater());
         }
 
-        if (condition.isUnderwater)
-            SwimMove();
-        else
-            GroundMove();
+        if (!isPhysicsLocked)
+        {
+            if (condition.isUnderwater)
+                SwimMove();
+            else
+                GroundMove();
+        }
 
         if (!photonView.IsMine || !condition.CanAct(false, true, true)) return;
 
         condition.Run();
 
-        HandlePlayerPushing();
+        if (!isPhysicsLocked) HandlePlayerPushing();
         //condition.restoreBreath();
     }
 
-    // 재활성화 시 상승/부유 이력을 이어 쓰지 않고 Photon 콜백도 정상적으로 해제합니다.
+    // 비활성화 시 물리 제한을 복구하고 상승/부유 이력과 Photon 콜백을 정리합니다.
     public override void OnDisable()
     {
+        SetPhysicsLocked(false);
         canContinueSwimUp = false;
         buoyancyController?.ResetWaterState();
         base.OnDisable();
@@ -220,6 +226,28 @@ public class Player : MonoBehaviourPunCallbacks, IPunInstantiateMagicCallback
     public void StopPhysics()
     {
         isMoving = false;
+    }
+
+    // 소유자의 물리 이동을 고정하며 해제 시 잠금 전에 사용하던 제한을 정확히 복구합니다.
+    public void SetPhysicsLocked(bool locked)
+    {
+        if (rb == null || isPhysicsLocked == locked || (locked && !photonView.IsMine)) return;
+        if (locked)
+        {
+            constraintsBeforePhysicsLock = rb.constraints;
+            rb.constraints |= RigidbodyConstraints.FreezePosition;
+            isMoving = false;
+            isRunning = false;
+            if (thirdViewAnimator != null)
+            {
+                thirdViewAnimator.SetMove(false, false);
+                thirdViewAnimator.RequestSetMoveState(false, false);
+            }
+        }
+        else rb.constraints = constraintsBeforePhysicsLock;
+        rb.linearVelocity = Vector3.zero;
+        rb.angularVelocity = Vector3.zero;
+        isPhysicsLocked = locked;
     }
 
     private void OnCollisionEnter(Collision collision)
@@ -250,11 +278,11 @@ public class Player : MonoBehaviourPunCallbacks, IPunInstantiateMagicCallback
 
     #region Movement Methods
     /// <summary>
-    /// 행동 가능한 플레이어에게만 지상 점프 속도와 애니메이션을 적용합니다.
+    /// 물리 잠금이 없고 행동 가능한 플레이어에게만 지상 점프를 적용합니다.
     /// </summary>
     private void Jump()
     {
-        if (!condition.CanAct(false, true, false)) return;
+        if (isPhysicsLocked || !condition.CanAct(false, true, false)) return;
 
         //isJumping = true;
         condition.onGround = false; // 점프 즉시 Step-up이 다시 발동하지 않도록 지면 상태를 먼저 해제합니다.

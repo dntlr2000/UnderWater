@@ -11,7 +11,10 @@ public class SaveData
     public string roomName;
     public string createdDate;    // 저장일자 (yyyy-MM-dd HH:mm:ss)
 
-    public int dayCount;  // 예: 게임 진행 시간/일수
+    //public int gameTimeVersion; //시간 저장 형식의 버전
+    //public double elapsedGameSeconds; //게임 내 경과 시간
+    //public float gameSecondsPerRealSecond; //현실 1초만큼 진행시킬 게임 내 시간(초)
+    //public int dayCount;  // 예: 게임 진행 시간/일수 //이후 별도 시간 계산 로직에 통합 예정
     public Dictionary<string, string> jobAssignments = new(); // PlayerID (UserId) → JobIndex 
 
     public List<PlayerData> players = new(); // 플레이어별 데이터
@@ -28,7 +31,7 @@ public class SaveData
         this.roomName = roomName;
         // 날짜 형식은 파일 이름으로 사용될 경우를 대비해 슬래시를 하이픈으로 변경했습니다.
         this.createdDate = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
-        this.dayCount = 0;
+        //this.dayCount = 0; //이후 별도 시간 계산 로직에 통합 예정
 
     }
 }
@@ -85,6 +88,7 @@ public class WorldProgress
     public string QuestID;
     public int Difficulty;
     public int SubmarinePowerLevel;
+    public TimeSaveData timeData = new TimeSaveData();
 }
 
 // 방 전체가 공유하는 메인 퀘스트와 중복 진행 방지 기록입니다.
@@ -139,7 +143,19 @@ public class BoxSaveData
 {
     public string boxId; // 창고의 고유 이름 (boxName)
     public InventoryData items; // 창고 안에 든 아이템과 돈
+    public SellBoxQueueData sellQueue; // null은 일반 창고 또는 아직 전환하지 않은 기존 판매 상자입니다.
 }
+
+[Serializable]
+public class TimeSaveData
+{
+    //public int gameTimeVersion; //시간 저장 형식의 버전
+    public double elapsedGameSeconds = 0d; //게임 내 경과 시간
+    public float gameSecondsPerRealSecond = 60f; //현실 1초만큼 진행시킬 게임 내 시간(초)
+
+    public int dayCount;  // 기존 dayCount를 TimeSaveData에 통합하여 관리. 저장 당시의 일차
+}
+
 
 public interface ISavable
 {

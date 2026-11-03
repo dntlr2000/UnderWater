@@ -359,6 +359,19 @@ public class Inventory : InventoryFrame
         Debug.Log($"아이템 {dropAmount}개를 버렸습니다.");
     }
 
+    // 판매 상자에서 승인한 입고만 현재 원본과 비교해 차감하고 그 결과를 같은 스냅샷에 보관합니다.
+    public RewardReceiveResult TryApplySellBoxDebit(SellBoxDepositRecord deposit)
+    {
+        if (!IsInventoryReady || ItemUI == null) return RewardReceiveResult.NotReady;
+        var result = SellBoxQueueData.TryDebit(inventoryData, NormalSlotCount, deposit, out var updated);
+        if (updated != null)
+        {
+            ApplyLoadedData(updated);
+            player?.SyncInventory(inventoryData);
+        }
+        return result;
+    }
+
     // 보상/창고 이동은 수집 이벤트를 발생시키지 않고 영수증과 전량 지급을 함께 반영합니다.
     public RewardReceiveResult TryReceiveDelivery(RewardDelivery delivery)
     {

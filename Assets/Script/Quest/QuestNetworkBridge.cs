@@ -15,6 +15,7 @@ public class QuestNetworkBridge : MonoBehaviourPunCallbacks, IOnEventCallback
     private const string JobKey = "uw.quest.job.v1";
     // 삭제한 전용 획득 메시지의 번호(3~5)는 재사용하지 않습니다.
     private const int Progress = 1, Complete = 2, Rejected = 6, PlayerStateRequest = 7, PlayerStateResponse = 8, DeliveryOffer = 9, DeliveryResult = 10, ShopPurchase = 11;
+    private const int SellDeposit = 12, SellDepositOffer = 13, SellDepositResult = 14, SellWithdrawal = 15;
     private QuestManager manager;
     private SharedQuestState pendingPublish;
     private string sentJson;
@@ -86,6 +87,8 @@ public class QuestNetworkBridge : MonoBehaviourPunCallbacks, IOnEventCallback
             {
                 if (pendingPublish != null && JsonUtility.ToJson(pendingPublish) == sentJson) pendingPublish = null;
                 sentJson = null;
+                var confirmedState = ReadRoomState(CurrentSaveId());
+                if (confirmedState != null) RemoveConfirmedRequests(confirmedState);
                 GetComponent<RewardDeliveryService>()?.RequestProcessing();
             }
             else if (Time.unscaledTime - sentAt < 3f) return;
@@ -134,6 +137,23 @@ public class QuestNetworkBridge : MonoBehaviourPunCallbacks, IOnEventCallback
     public void RequestShopPurchase(string requestId, int itemId, int amount, PlayerData buyer) =>
         QueueRequest(new QuestWireMessage { kind = ShopPurchase, requestId = requestId, type = itemId, amount = amount, playerState = buyer });
 
+    // 판매 상자 입고 요청은 최초 원본 정보와 같은 ID로 확정될 때까지 재전송합니다.
+    public void RequestSellBoxDeposit(string requestId, string boxId, int sourceSlot, int amount, PlayerData player) =>
+        QueueRequest(new QuestWireMessage { kind = SellDeposit, requestId = requestId, boxId = boxId,
+            sourceSlot = sourceSlot, amount = amount, playerState = player });
+
+    // 판매 상자의 입고 기록 ID를 사용해 화면 순서가 바뀌어도 같은 물건을 회수합니다.
+    public void RequestSellBoxWithdrawal(string requestId, string boxId, string entryId, int amount) =>
+        QueueRequest(new QuestWireMessage { kind = SellWithdrawal, requestId = requestId, boxId = boxId, entryId = entryId, amount = amount });
+
+    // 방에 확정된 입고 예약의 차감을 소유자에게 요청합니다.
+    public void SendSellBoxDepositOffer(int actor, string requestId) =>
+        Send(actor, new QuestWireMessage { kind = SellDepositOffer, requestId = requestId });
+
+    // 입고 차감 영수증과 현재 인벤토리를 함께 방장에게 전달합니다.
+    public void SendSellBoxDepositResult(string requestId, RewardReceiveResult result, PlayerData player) =>
+        SendToMaster(new QuestWireMessage { kind = SellDepositResult, requestId = requestId, result = (int)result, playerState = player });
+
     // 메인 수동 완료 요청을 전달하며 실제 조건은 방장이 재검사합니다.
     public void RequestMainCompletion(string questId)
     {
@@ -180,12 +200,13 @@ public class QuestNetworkBridge : MonoBehaviourPunCallbacks, IOnEventCallback
     {
         if (message == null || manager == null || !manager.IsInitialized || message.saveId != CurrentSaveId() || string.IsNullOrEmpty(message.requestId)) return;
         if (PhotonNetwork.CurrentRoom.GetPlayer(sender) == null) return;
-        if (message.kind == DeliveryOffer)
+        if (message.kind == DeliveryOffer || message.kind == SellDepositOffer)
         {
             if (sender != PhotonNetwork.MasterClient.ActorNumber) return;
             var confirmed = ReadRoomState(CurrentSaveId());
             if (confirmed != null) manager.ApplySharedState(confirmed);
-            GetComponent<RewardDeliveryService>().ReceiveOffer(message.requestId);
+            if (message.kind == DeliveryOffer) GetComponent<RewardDeliveryService>().ReceiveOffer(message.requestId);
+            else GetComponent<RewardDeliveryService>().ReceiveSellBoxDepositOffer(message.requestId);
             return;
         }
         if (message.kind == Rejected || message.kind == PlayerStateRequest)
@@ -198,6 +219,27 @@ public class QuestNetworkBridge : MonoBehaviourPunCallbacks, IOnEventCallback
         if (!PhotonNetwork.IsMasterClient) return;
         switch (message.kind)
         {
+            case SellDeposit:
+                if (message.playerState?.items == null) break;
+                var depositor = JsonUtility.FromJson<PlayerData>(JsonUtility.ToJson(message.playerState));
+                depositor.playerId = PlayerId(PhotonNetwork.CurrentRoom.GetPlayer(sender));
+                depositor.inventoryActor = sender;
+                GetComponent<RewardDeliveryService>().AcceptSellBoxDeposit(message.requestId, message.boxId, message.sourceSlot, message.amount, depositor);
+                break;
+            case SellDepositResult:
+                if (message.playerState?.items == null || !Enum.IsDefined(typeof(RewardReceiveResult), message.result)) break;
+                var resultPlayer = JsonUtility.FromJson<PlayerData>(JsonUtility.ToJson(message.playerState));
+                resultPlayer.playerId = PlayerId(PhotonNetwork.CurrentRoom.GetPlayer(sender));
+                resultPlayer.inventoryActor = sender;
+                GetComponent<RewardDeliveryService>().AcceptSellBoxDepositResult(message.requestId, (RewardReceiveResult)message.result, resultPlayer, resultPlayer.playerId);
+                break;
+            case SellWithdrawal:
+                // 복구 중에는 요청을 남겨 재시도하고, 표시에서 사라진 대상은 확실히 거절합니다.
+                if (IsRecoveringPlayerStates) break;
+                if (!GetComponent<RewardDeliveryService>().AcceptSellBoxWithdrawal(message.requestId, message.boxId,
+                    message.entryId, message.amount, PlayerId(PhotonNetwork.CurrentRoom.GetPlayer(sender))))
+                    Send(sender, new QuestWireMessage { kind = Rejected, requestId = message.requestId });
+                break;
             case ShopPurchase:
                 if (message.playerState?.items == null) break;
                 // 원본 재시도 패킷을 수정하지 않고 검증된 송신자만 구매자로 사용합니다.
@@ -256,9 +298,12 @@ public class QuestNetworkBridge : MonoBehaviourPunCallbacks, IOnEventCallback
         {
             bool done = request.kind == Progress && state.processedEvents.Contains(request.requestId) ||
                 request.kind == Complete && state.completedQuestIds.Contains(request.questId) ||
-                request.kind == ShopPurchase && state.rewards?.purchases?.Any(p => p.requestId == request.requestId && p.buyerId == LocalPlayerId) == true;
+                request.kind == ShopPurchase && state.rewards?.purchases?.Any(p => p.requestId == request.requestId && p.buyerId == LocalPlayerId) == true ||
+                request.kind == SellDeposit && state.rewards?.sellBoxDeposits?.Any(d => d.requestId == request.requestId && d.playerId == LocalPlayerId) == true ||
+                request.kind == SellWithdrawal && state.rewards?.deliveries?.Any(d => d.deliveryId == request.requestId && d.recipientPlayerId == LocalPlayerId) == true;
             if (done) requests.Remove(request.requestId);
         }
+        GetComponent<RewardDeliveryService>()?.ObserveConfirmedSellBoxDeposits(state.rewards);
     }
 
     // 개인 직업 상태를 별도 패킷으로 보관하여 빈 목록도 명시적으로 저장합니다.
@@ -344,7 +389,7 @@ public class QuestNetworkBridge : MonoBehaviourPunCallbacks, IOnEventCallback
 internal class QuestWireMessage
 {
     public int kind;
-    public string saveId, requestId, questId, itemId;
-    public int type, amount, result;
+    public string saveId, requestId, questId, itemId, boxId, entryId;
+    public int type, amount, result, sourceSlot;
     public PlayerData playerState;
 }

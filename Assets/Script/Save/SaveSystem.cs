@@ -16,6 +16,10 @@ public static class SaveSystem
         if (!Directory.Exists(SavePath))
             Directory.CreateDirectory(SavePath);
 
+        // 게임 일차 계산 후 저장
+        TimeSaveData timeData = data.worldProgress.timeData;
+        timeData.dayCount = (int)Math.Floor(timeData.elapsedGameSeconds / 86400d) + 1;
+
         string json = JsonUtility.ToJson(data, true);
         string fileName = $"{userId}_{data.roomName}.json";  // 유저ID + 방이름 기반 파일명
         File.WriteAllText(Path.Combine(SavePath, fileName), json);

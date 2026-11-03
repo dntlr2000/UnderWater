@@ -120,7 +120,7 @@ MonoBehaviour:
   swimBoundaryPadding: 0.3
   swimmingObstacleLayers:
     serializedVersion: 2
-    m_Bits: 4294967291
+    m_Bits: 3579
   waterAreaCenter: {fileID: 0}
   waterAreaRadius: 10
   dropItemID: 2
