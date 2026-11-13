@@ -1,0 +1,18 @@
+{
+    "formatVersion": 1,
+    "unityVersion": "6000.5.3f1",
+    "sourceKind": "FPS",
+    "createdUtc": "2026-11-07T16:27:50.8561148Z",
+    "prefabPath": "Assets/LevelMakerGeometryExports/StageGeometry/StageGeometry.prefab",
+    "renderPipeline": "UniversalRenderPipelineAsset",
+    "includeFixedProps": true,
+    "includeColliders": true,
+    "rendererCount": 337,
+    "colliderCount": 337,
+    "requiredPackages": [
+        {
+            "packageId": "com.unity.render-pipelines.universal",
+            "version": "17.5.0"
+        }
+    ]
+}

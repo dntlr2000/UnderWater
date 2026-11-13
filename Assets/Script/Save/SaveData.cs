@@ -24,13 +24,15 @@ public class SaveData
 
     public List<EntitySaveData> worldEntities = new List<EntitySaveData>();
 
-    // 새 저장 파일을 현재 퀘스트 저장 형식으로 생성합니다.
+    // 새 저장 파일을 현재 퀘스트 저장 형식과 첫날 오전 5시로 생성하며 기존 저장의 시각은 변경하지 않습니다.
     public SaveData(string roomName)
     {
         questSaveVersion = 1;
         this.roomName = roomName;
         // 날짜 형식은 파일 이름으로 사용될 경우를 대비해 슬래시를 하이픈으로 변경했습니다.
         this.createdDate = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+        worldProgress.timeData.elapsedGameSeconds = 5d * 3600d;
+        worldProgress.timeData.dayCount = 1;
         //this.dayCount = 0; //이후 별도 시간 계산 로직에 통합 예정
 
     }

@@ -161,14 +161,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   overlayMaterial: {fileID: 2100000, guid: f5f9dc03b9d948ccb77cffc656f99de7, type: 2}
   depthMaskMaterial: {fileID: 2100000, guid: e097c0fb36e947e98cb2ce2055bfda62, type: 2}
-  includeChildren: 1
-  buildOnStart: 1
   useDepthMask: 1
-  rimColor: {r: 0.6627451, g: 1, b: 0.16470589, a: 0}
   shellOffset: 0.0011970571
   rimPower: 3
   rimThreshold: 0
   rimSoftness: 0.001
+  includeChildren: 1
+  buildOnStart: 1
+  rimColor: {r: 0.6627451, g: 1, b: 0.16470589, a: 0}
+  outlineWidth: 2
   intensity: 2.99
   alpha: 0.373
 --- !u!1001 &2000

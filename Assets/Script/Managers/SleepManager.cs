@@ -13,11 +13,12 @@ public class SleepSessionState
     public List<SleepEntry> sleepers = new List<SleepEntry>();
     public List<SleepRequestResult> requests = new List<SleepRequestResult>();
     public double countdownStarted = -1d;
+    public double countdownWakeTarget = -1d; // 전원 취침 확인 때 고정한 기상 시각이며 확인 대기 중에는 다시 계산하지 않습니다.
     public string roster;
     public SleepRound round;
-    public bool wakeAtTime;
+    public bool wakeAtTime = true;
     public double wakeAfterSeconds = 3600d;
-    public int wakeHour;
+    public int wakeHour = 5;
     public int wakeMinute;
 }
 [Serializable]
@@ -94,6 +95,7 @@ public class SleepManager : MonoBehaviourPunCallbacks
     private readonly HashSet<string> appliedRounds = new HashSet<string>();
     private readonly HashSet<string> cachedReceipts = new HashSet<string>();
     private bool resetCountdown;
+    private bool restartConfirmation;
     private bool committingRound;
     private bool initialized;
     private string completedSaveRequest;
@@ -118,7 +120,7 @@ public class SleepManager : MonoBehaviourPunCallbacks
         clock = GameTimeManager.Instance;
         localPlayer = player;
         initialized = true;
-        resetCountdown = PhotonNetwork.IsMasterClient;
+        restartConfirmation = PhotonNetwork.IsMasterClient;
         clock.SharedStateChanged += ApplySharedState;
         PublishPresence();
         ApplySharedState();
@@ -227,6 +229,8 @@ public class SleepManager : MonoBehaviourPunCallbacks
         bool changed = false;
         bool cancel = resetCountdown || sleep.roster != roster;
         resetCountdown = false;
+        bool restart = restartConfirmation;
+        restartConfirmation = false;
         if (sleep.roster != roster) { sleep.roster = roster; changed = true; }
         int removed = sleep.sleepers.RemoveAll(entry => !actors.Any(a => a.ActorNumber == entry.actor &&
             TryGetReadyPlayer(a, out var p, out _) && p.photonView.ViewID == entry.playerView) ||
@@ -269,25 +273,59 @@ public class SleepManager : MonoBehaviourPunCallbacks
             sleep.sleepers.Any(e => e.actor == a.ActorNumber && e.playerView == p.photonView.ViewID && e.grantId == presence.appliedGrant));
         if (cancel || !allSleeping)
         {
-            if (sleep.countdownStarted >= 0d) { sleep.countdownStarted = -1d; changed = true; }
+            if (sleep.countdownStarted >= 0d || sleep.countdownWakeTarget >= 0d)
+            { ClearCountdown(sleep); changed = true; }
         }
         else if (sleep.countdownStarted < 0d)
-        { sleep.countdownStarted = PhotonNetwork.Time; changed = true; }
-        else if (GameTimeManager.NetworkSecondsSince(sleep.countdownStarted) >= confirmationSeconds)
         {
-            double from = clock.ElapsedGameSeconds;
-            double target = CalculateWakeTarget(from, sleep.wakeAtTime, sleep.wakeAfterSeconds, sleep.wakeHour, sleep.wakeMinute);
-            sleep.round = new SleepRound { id = Guid.NewGuid().ToString("N"), fromSeconds = from, toSeconds = target,
-                rate = next.rate, targets = new List<SleepEntry>(sleep.sleepers) };
-            sleep.sleepers.Clear();
-            sleep.countdownStarted = -1d;
-            next.baseGameSeconds = target;
-            next.baseNetworkTime = PhotonNetwork.Time;
-            committingRound = true;
-            if (!clock.TryPublish(next)) committingRound = false;
-            return;
+            sleep.countdownStarted = PhotonNetwork.Time;
+            sleep.countdownWakeTarget = sleep.wakeAtTime
+                ? CalculateWakeTarget(clock.ElapsedGameSeconds, true, 0d, sleep.wakeHour, sleep.wakeMinute) : -1d;
+            changed = true;
+        }
+        else
+        {
+            double current = clock.ElapsedGameSeconds;
+            // 목표에 먼저 도달했다면 3초 확인이나 방장 교체의 재확인을 기다리지 않고 자연 기상합니다.
+            if (sleep.wakeAtTime && sleep.countdownWakeTarget >= 0d && current >= sleep.countdownWakeTarget)
+            { CommitWakeRound(next, current, current); return; }
+            if (restart)
+            { sleep.countdownStarted = PhotonNetwork.Time; changed = true; }
+            else if (GameTimeManager.NetworkSecondsSince(sleep.countdownStarted) >= confirmationSeconds)
+            {
+                // 기간 지정은 확정 시각부터 계산하고 시각 지정은 취침 시작 때 고정한 목표를 사용합니다.
+                double target = sleep.wakeAtTime ? sleep.countdownWakeTarget
+                    : CalculateWakeTarget(current, false, sleep.wakeAfterSeconds, 0, 0);
+                CommitWakeRound(next, current, target);
+                return;
+            }
         }
         if (changed) clock.TryPublish(next);
+    }
+
+    // 취침 조건이 해제되거나 설정이 바뀌면 확인 대기와 해당 대기의 목표 시각을 함께 지웁니다.
+    private static void ClearCountdown(SleepSessionState sleep)
+    {
+        sleep.countdownStarted = -1d;
+        sleep.countdownWakeTarget = -1d;
+    }
+
+    // 시간 이동과 기상을 같은 처리 ID로 확정하며 자연 기상 때는 공통 시계 기준을 그대로 유지합니다.
+    private void CommitWakeRound(GameClockState next, double from, double target)
+    {
+        target = Math.Max(from, target);
+        var sleep = next.sleep;
+        sleep.round = new SleepRound { id = Guid.NewGuid().ToString("N"), fromSeconds = from, toSeconds = target,
+            rate = next.rate, targets = new List<SleepEntry>(sleep.sleepers) };
+        sleep.sleepers.Clear();
+        ClearCountdown(sleep);
+        if (target > from)
+        {
+            next.baseGameSeconds = target;
+            next.baseNetworkTime = PhotonNetwork.Time;
+        }
+        committingRound = true;
+        if (!clock.TryPublish(next)) committingRound = false;
     }
 
     // 확정 취침/기상만 실제 침대에 적용하며 처리 ID별로 회복은 한 번만 실행합니다.
@@ -310,7 +348,9 @@ public class SleepManager : MonoBehaviourPunCallbacks
                 var bed = Bed.Find(target.bedView);
                 // 원격 상호작용으로 player가 바뀌어도 승인된 취침자의 타이머만 정산합니다.
                 double remainder = bed != null && bed.SleepingPlayer == localPlayer ? bed.PendingHealSeconds : 0d;
-                float heal = Bed.CalculateRecovery(round.toSeconds - round.fromSeconds, round.rate, remainder, target.healInterval, target.healAmount);
+                // 자연 기상에는 건너뛴 시간이 없으므로 이미 수행한 일반 회복 외에 추가 회복을 지급하지 않습니다.
+                float heal = round.toSeconds > round.fromSeconds
+                    ? Bed.CalculateRecovery(round.toSeconds - round.fromSeconds, round.rate, remainder, target.healInterval, target.healAmount) : 0f;
                 appliedRounds.Add(round.id);
                 localPlayer.condition.RecoverFatigue(heal);
                 if (bed != null) bed.ApplyWake();
@@ -391,7 +431,7 @@ public class SleepManager : MonoBehaviourPunCallbacks
         if (changed) clock.TryPublish(next);
     }
 
-    // 기간 지정과 시각 지정의 목표 계산을 분리해 실제 기본 연결은 1시간으로 유지합니다.
+    // 기간 지정과 시각 지정의 목표를 계산하며 기본 수면 정책은 앞으로 다가오는 오전 5시를 사용합니다.
     public static double CalculateWakeTarget(double current, bool atTime, double seconds, int hour, int minute)
     {
         if (atTime) return GameTimeManager.CalculateNextTime(current, hour, minute);
@@ -406,7 +446,7 @@ public class SleepManager : MonoBehaviourPunCallbacks
         if (!IsInitialized || IsSettling) return;
         var next = clock.CopyState();
         next.sleep.wakeAtTime = false; next.sleep.wakeAfterSeconds = seconds;
-        next.sleep.countdownStarted = -1d;
+        ClearCountdown(next.sleep);
         clock.TryPublish(next);
     }
 
@@ -417,7 +457,7 @@ public class SleepManager : MonoBehaviourPunCallbacks
         if (!IsInitialized || IsSettling) return;
         var next = clock.CopyState();
         next.sleep.wakeAtTime = true; next.sleep.wakeHour = hour; next.sleep.wakeMinute = minute;
-        next.sleep.countdownStarted = -1d;
+        ClearCountdown(next.sleep);
         clock.TryPublish(next);
     }
 
@@ -433,10 +473,10 @@ public class SleepManager : MonoBehaviourPunCallbacks
         if (changedProps.ContainsKey(RequestKey) && ReadProperty<SleepRequest>(targetPlayer, RequestKey)?.sleep == false)
             resetCountdown = true;
     }
-    // 방장 교체 시 미확정 대기는 재시작하고 확정 정산은 공유 기록과 영수증으로 이어갑니다.
+    // 방장만 교체되면 같은 취침 대상의 목표 시각을 보존하고 확인 대기만 다시 시작합니다.
     public override void OnMasterClientSwitched(NetPlayer newMasterClient)
     {
-        resetCountdown = true;
+        restartConfirmation = true;
         committingRound = false;
         cachedReceipts.Clear();
     }
@@ -445,6 +485,7 @@ public class SleepManager : MonoBehaviourPunCallbacks
     {
         foreach (var bed in Bed.ActiveBeds.ToArray()) if (bed != null) bed.ReleaseLocalSleeper();
         initialized = false; pendingRequest = null; pendingReceiptJson = null; presenceJson = null; committingRound = false;
+        resetCountdown = false; restartConfirmation = false;
         appliedRounds.Clear(); cachedReceipts.Clear();
     }
 }

@@ -61,7 +61,7 @@ public class DateBar : MonoBehaviour
     // 경과한 게임 시간을 날짜·게임 전용 요일·시각으로 표시합니다.
     private void RefreshDisplay()
     {
-        if (dateText == null || dayText == null || timeText == null)
+        if (dateText == null && dayText == null && timeText == null)
             return; // 텍스트가 연결되지 않았으면 중단합니다.
 
         GameTimeManager clock = GameTimeManager.Instance; // 게임 시계를 가져옵니다.
@@ -81,11 +81,11 @@ public class DateBar : MonoBehaviour
 
         CultureInfo culture = CultureInfo.InvariantCulture;// 실행 환경에 관계없이 같은 날짜 형식을 사용합니다.
 
-        dateText.text = currentDate.ToString("yyyy. MM. dd", culture); // 날짜를 2100. 01. 01 형식으로 표시합니다.
+        if (dateText != null) dateText.text = currentDate.ToString("yyyy. MM. dd", culture); // 날짜를 2100. 01. 01 형식으로 표시합니다.
 
-        dayText.text = GameWeekdays[weekdayIndex]; // 실제 달력의 요일 대신 게임 전용 요일을 표시합니다.
+        if (dayText != null) dayText.text = GameWeekdays[weekdayIndex]; // 실제 달력의 요일 대신 게임 전용 요일을 표시합니다.
 
-        timeText.text = currentDate.ToString("HH:mm", culture);// 시각을 00:00 형식의 24시간제로 표시합니다.
+        if (timeText != null) timeText.text = currentDate.ToString("HH:mm", culture);// 시각을 00:00 형식의 24시간제로 표시합니다.
 
         lastDisplayedMinute = currentMinute; // 이번에 표시한 분을 기억합니다.
     }
