@@ -64,6 +64,9 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
     public float autoSaveInterval = 5f;
     private float timer;
     private bool sleepSaveDeferred;
+    private bool worldRestorePending;
+    private bool worldSaveDeferred;
+    public bool IsWorldRestorePending => worldRestorePending;
     private AuthManager AuthMngr => AuthManager.Instance;
 
     public string inGameSceneName = "SampleScene";
@@ -85,12 +88,12 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         }
     }
 
-    // 기존 자동 저장 간격을 유지하고 취침 정산 때문에 보류된 요청을 먼저 재개합니다.
+    // 기존 자동 저장 간격을 유지하고 초기 복원·취침·방장 복구 때문에 보류된 요청을 재개합니다.
     private void Update()
     {
         if (!PhotonNetwork.IsMasterClient || !PhotonNetwork.InRoom) return;
 
-        if ((sleepSaveDeferred || SleepManager.Instance?.HasDeferredSaveRequest == true) && SleepManager.Instance?.IsSettling != true) SaveGame();
+        if (!worldRestorePending && (worldSaveDeferred || sleepSaveDeferred || SleepManager.Instance?.HasDeferredSaveRequest == true) && SleepManager.Instance?.IsSettling != true) SaveGame();
 
         if (SceneManager.GetActiveScene().name == inGameSceneName)
         {
@@ -120,8 +123,10 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         PhotonNetwork.RemoveCallbackTarget(this);
     }
 
+    // 인게임 씬 활성 직후부터 초기 복원 완료 전 저장을 차단합니다.
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
+        if (scene.name == inGameSceneName) BeginWorldRestore();
         if (_instance == null)
         {
             _instance = this;
@@ -261,6 +266,16 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
 
     #region Game Save Logic
 
+    // 월드 복원이 끝나기 전의 저장 요청을 잃지 않고 기억합니다.
+    public void BeginWorldRestore() => worldRestorePending = true;
+
+    // 배치 표시까지 복원된 후 수면·방장 복구 제한을 포함한 기존 저장 경로로 다시 시도합니다.
+    public void CompleteWorldRestore()
+    {
+        worldRestorePending = false;
+        if (worldSaveDeferred) SaveGame();
+    }
+
     // 방장만 저장하며 취침 정산 중 요청은 모든 기상 결과 반영 뒤 재개합니다.
     public void SaveGame()
     {
@@ -271,6 +286,7 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         }
 
         if (!PhotonNetwork.IsMasterClient) return;
+        if (worldRestorePending) { worldSaveDeferred = true; return; }
         if (SleepManager.Instance?.IsSettling == true)
         {
             sleepSaveDeferred = true;
@@ -280,7 +296,8 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
         var saveAuth = FindAnyObjectByType<AuthManager>();
         if (saveAuth == null || string.IsNullOrEmpty(saveAuth.currentUserId)) return;
         // 방장 교체 중에는 참가자의 최신 인벤토리를 받은 뒤 저장합니다.
-        if (QuestManager.Instance != null && QuestManager.Instance.GetComponent<QuestNetworkBridge>().IsRecoveringPlayerStates) return;
+        if (QuestManager.Instance != null && QuestManager.Instance.GetComponent<QuestNetworkBridge>().IsRecoveringPlayerStates)
+        { worldSaveDeferred = true; return; }
 
         if (QuestManager.Instance != null && QuestManager.Instance.IsInitialized)
         {
@@ -297,6 +314,7 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
             GameTimeManager.Instance?.SynchronizeSaveData();
             SaveSystem.Save(data, AuthMngr.currentUserId);
             sleepSaveDeferred = false;
+            worldSaveDeferred = false;
             SleepManager.Instance?.CompleteDeferredSave();
         }
     }
@@ -327,6 +345,8 @@ public class SaveManager : MonoBehaviourPun, IOnEventCallback
 
             foreach (var savable in allSavables)
             {
+                // 배치의 습득 여부는 지급 기록에 있으므로 worldEntities에 중복 저장하지 않습니다.
+                if (savable is FieldItem field && field.IsScenePlaced) continue;
                 MonoBehaviour mb = savable as MonoBehaviour;
                 if (mb != null && mb.gameObject.scene.isLoaded)
                 {

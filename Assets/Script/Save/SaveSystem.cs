@@ -5,7 +5,16 @@ using System;
 
 public static class SaveSystem
 {
-    private static string SavePath => Path.Combine(Application.persistentDataPath, "Saves");
+    private static string saveDirectoryOverride;
+    private static string SavePath => saveDirectoryOverride ?? Path.Combine(Application.persistentDataPath, "Saves");
+
+    // Redirect only isolated verification saves; null restores the normal game save location.
+    internal static void SetSaveDirectoryOverride(string directory)
+    {
+        if (directory != null && !Path.IsPathFullyQualified(directory))
+            throw new ArgumentException("An absolute save directory is required.", nameof(directory));
+        saveDirectoryOverride = directory == null ? null : Path.GetFullPath(directory);
+    }
 
     // 저장하기
     public static void Save(SaveData data, string userId)

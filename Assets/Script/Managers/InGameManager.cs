@@ -28,10 +28,13 @@ public class InGameManager : MonoBehaviourPunCallbacks
         return targetPoint != null ? targetPoint.position : new Vector3(0f, 7f, 0f);
     }
 
-    // 데이터와 플레이어를 복원한 뒤 퀘스트·공유 시계·수면 관리자 순서로 초기화합니다.
+    // 구역·월드·플레이어·공유 지급 상태를 복원한 뒤 저장과 시계·수면 기능을 시작합니다.
     IEnumerator Start()
     {
         yield return new WaitUntil(() => SaveManager.Instance != null && DataLoader.Instance != null);
+        // 배치 등록과 월드 복원 중에는 자동·수동 저장을 보류합니다.
+        SaveManager.Instance.BeginWorldRestore();
+        PlacedItemRegion.RegisterScenePlacements();
         bool testSession = isTestMode || FindAnyObjectByType<AuthManager>() == null;
         if (testSession)
         {
@@ -50,6 +53,10 @@ public class InGameManager : MonoBehaviourPunCallbacks
         // Instantiate 직후의 Start 작업이 마무리된 다음 복원된 인벤토리로 초기화합니다.
         yield return null;
         QuestManager.Instance.InitializeForSession(Player.localPlayer, SaveManager.Instance.GetCurrentSave(), loaded);
+        // 참가자는 방장의 공유 지급 기록을 받은 뒤에만 배치를 공개합니다.
+        yield return new WaitUntil(() => RewardDeliveryService.Instance?.IsReady == true);
+        PlacedItemRegion.ApplySavedStates();
+        SaveManager.Instance.CompleteWorldRestore();
         TimeSaveData timeData = SaveManager.Instance.GetCurrentSave().worldProgress.timeData;
         // 새 게임 또는 불러온 세이브에 포함된 시간 객체를 가져옵니다.
 
@@ -255,6 +262,7 @@ public class InGameManager : MonoBehaviourPunCallbacks
         SaveManager.Instance.UpdatePlayerCache(newData);
     }
 
+    // 일반 드롭만 재생성하며 고정 배치 ID는 구역의 기존 오브젝트로 복원합니다.
     private void RestoreWorldObjects()
     {
         if (!PhotonNetwork.IsMasterClient) return; // 방장만 복원 권한을 가짐
@@ -269,6 +277,9 @@ public class InGameManager : MonoBehaviourPunCallbacks
         foreach (var entityData in savedData.worldEntities)
         {
             string prefabPath = entityData.prefabPath;
+            if (prefabPath != null && prefabPath.StartsWith("FieldItem/") &&
+                !string.IsNullOrEmpty(entityData.customDataJson) && FieldItem.IsPlacedPickupId(
+                    JsonUtility.FromJson<FieldItem.FieldItemSaveStruct>(entityData.customDataJson).pickupId)) continue;
 
             //이미 씬에 존재하는 프리팹인 경우 -> 경로에 SceneObject_ 접두어를 붙여서 구분함
             if (prefabPath.StartsWith("SceneObject_"))

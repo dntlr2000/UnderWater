@@ -32,7 +32,7 @@ Transform:
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
   m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 8, y: 8, z: 8}
+  m_LocalScale: {x: 12, y: 12, z: 12}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 8924125720160201191}
@@ -108,6 +108,7 @@ MonoBehaviour:
   durability: -1
   ifPool: 1
   pickupId: 
+  scenePlaced: 0
 --- !u!114 &1005
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -161,14 +162,15 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   overlayMaterial: {fileID: 2100000, guid: f5f9dc03b9d948ccb77cffc656f99de7, type: 2}
   depthMaskMaterial: {fileID: 2100000, guid: e097c0fb36e947e98cb2ce2055bfda62, type: 2}
-  includeChildren: 1
-  buildOnStart: 1
   useDepthMask: 1
-  rimColor: {r: 0.6627451, g: 1, b: 0.16470589, a: 0}
   shellOffset: 0.0005698575
   rimPower: 3
   rimThreshold: 0
   rimSoftness: 0.001
+  includeChildren: 1
+  buildOnStart: 1
+  rimColor: {r: 0.6627451, g: 1, b: 0.16470589, a: 0}
+  outlineWidth: 2
   intensity: 2.99
   alpha: 0.373
 --- !u!1001 &2000
