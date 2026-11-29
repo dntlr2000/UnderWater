@@ -50,37 +50,134 @@ MonoBehaviour:
   LoginBtn: {fileID: 0}
   RegisterBtn: {fileID: 0}
   LoginStatusText: {fileID: 0}
+  ShowPasswordBtn: {fileID: 0}
+  _showPasswordIcon: {fileID: 0}
+  _eyeOpenSprite: {fileID: 21300000, guid: 2cb9abb95de1c254c94ecfc663aeb064, type: 3}
+  _eyeClosedSprite: {fileID: 21300000, guid: a05d30821cdfcdd4f9a22b93fe9d8084, type: 3}
+  _loginFocusChain:
+  - {fileID: 0}
+  - {fileID: 0}
+  _backgroundImage: {fileID: 0}
+  _logoImage: {fileID: 0}
+  _currentTabText: {fileID: 0}
+  _statusNormalColor: {r: 1, g: 1, b: 1, a: 1}
+  _statusErrorColor: {r: 1, g: 0, b: 0, a: 1}
+  _authBackground: {fileID: 21300000, guid: 2e62a1dd93804cc4eb2c1a246aedee41, type: 3}
+  _lobbyBackground: {fileID: 21300000, guid: 2e62a1dd93804cc4eb2c1a246aedee41, type: 3}
+  _listBackground: {fileID: 21300000, guid: 792cbba04e03f3a47bca5cc06542c587, type: 3}
+  _roomBackground: {fileID: 21300000, guid: 8c72c21c140345c438a9731f1c0e9b2a, type: 3}
+  _popupBlurImage: {fileID: 0}
+  _blurDownsampleSteps: 4
+  _flipCapturedY: 1
   RegisterPanel: {fileID: 0}
   RegisterEmailInput: {fileID: 0}
+  RegisterNicknameInput: {fileID: 0}
   RegisterPasswordInput: {fileID: 0}
   RegisterPasswordConfirmInput: {fileID: 0}
   RegisterConfirmBtn: {fileID: 0}
   BackToLoginBtn: {fileID: 0}
   RegisterStatusText: {fileID: 0}
-  NicknamePanel: {fileID: 0}
-  NicknameInput: {fileID: 0}
-  NicknameConfirmBtn: {fileID: 0}
-  NicknameStatusText: {fileID: 0}
+  _registerFocusChain:
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  RegisterShowPasswordBtn: {fileID: 0}
+  _registerPasswordIcon: {fileID: 0}
+  RegisterShowConfirmBtn: {fileID: 0}
+  _registerConfirmIcon: {fileID: 0}
   LobbyPanel: {fileID: 0}
+  JoinGameBtn: {fileID: 0}
+  CreateRoomBtn: {fileID: 0}
+  LoadGameBtn: {fileID: 0}
+  SettingsBtn: {fileID: 0}
+  CreditsBtn: {fileID: 0}
+  ExitGameBtn: {fileID: 0}
+  _lobbyLogo: {fileID: 0}
   RoomInput: {fileID: 0}
   WelcomeText: {fileID: 0}
   LobbyInfoText: {fileID: 0}
-  CellBtn:
-  - {fileID: 0}
-  - {fileID: 0}
-  - {fileID: 0}
-  - {fileID: 0}
   PreviousBtn: {fileID: 0}
   NextBtn: {fileID: 0}
-  SettingsBtn: {fileID: 0}
-  LoadGameBtn: {fileID: 0}
+  JoinRoomBtn: {fileID: 0}
   SaveSelectText: {fileID: 0}
   SaveListPanel: {fileID: 0}
   SaveListContent: {fileID: 0}
   SaveBtnPrefab: {fileID: 8046619416615970518, guid: 7ad8a5bfcf65c244381dac79867b777e, type: 3}
+  RoomListPanel: {fileID: 0}
+  RoomListNicknameText: {fileID: 0}
+  RoomListBackBtn: {fileID: 0}
+  RoomListSettingsBtn: {fileID: 0}
+  RoomSearchInput: {fileID: 0}
+  RoomSearchBtn: {fileID: 0}
+  RoomJoinBtn: {fileID: 0}
+  RoomRandomJoinBtn: {fileID: 0}
+  RoomPrevBtn: {fileID: 0}
+  RoomNextBtn: {fileID: 0}
+  RoomEntries:
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  _roomEntryGroup: {fileID: 0}
+  _pageIndicator: {fileID: 0}
+  _dotActiveSprite: {fileID: 21300000, guid: 3d3a1cfb0156f094b986c5e5b6dc6574, type: 3}
+  _dotInactiveSprite: {fileID: 21300000, guid: 81ad2ea3e0aa15d41adcde457787d2ca, type: 3}
+  LoadGamePanel: {fileID: 0}
+  LoadGameNicknameText: {fileID: 0}
+  LoadGameBackBtn: {fileID: 0}
+  LoadGameSettingsBtn: {fileID: 0}
+  SaveSearchInput: {fileID: 0}
+  SaveSearchBtn: {fileID: 0}
+  SaveLoadBtn: {fileID: 0}
+  SavePrevBtn: {fileID: 0}
+  SaveNextBtn: {fileID: 0}
+  SaveEntries:
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  - {fileID: 0}
+  _saveEntryGroup: {fileID: 0}
+  _savePageIndicator: {fileID: 0}
+  PopupLayer: {fileID: 0}
+  DimBackgroundBtn: {fileID: 0}
+  CreateRoomPopup: {fileID: 0}
+  CreateRoomNameInput: {fileID: 0}
+  CreateRoomPasswordInput: {fileID: 0}
+  CreateRoomHintText: {fileID: 0}
+  CreateRoomConfirmBtn: {fileID: 0}
+  CreateRoomCloseBtn: {fileID: 0}
+  PasswordPopup: {fileID: 0}
+  PasswordPopupTitle: {fileID: 0}
+  PasswordInputField: {fileID: 0}
+  PasswordStatusText: {fileID: 0}
+  PasswordConfirmBtn: {fileID: 0}
+  PasswordCancelBtn: {fileID: 0}
   RoomPanel: {fileID: 0}
+  RoomNameSplash: {fileID: 0}
+  RoomNameSplashText: {fileID: 0}
   ListText: {fileID: 0}
   RoomInfoText: {fileID: 0}
+  LeaveRoomBtn: {fileID: 0}
+  JobInfoBtn: {fileID: 0}
+  ReadyRingFill: {fileID: 0}
+  ActionLabelText: {fileID: 0}
+  ChatScrollView: {fileID: 0}
+  _chatToggleBtnRect: {fileID: 0}
+  _togglePosClosed: {x: -40, y: -938}
+  _togglePosOpen: {x: -40, y: -746}
+  ChatToggleBtn: {fileID: 0}
+  ChatToggleLabel: {fileID: 0}
   ChatText:
   - {fileID: 0}
   - {fileID: 0}
@@ -95,6 +192,8 @@ MonoBehaviour:
   ChatInput: {fileID: 0}
   ChatSendBtn: {fileID: 0}
   StartBtn: {fileID: 0}
+  JobInfoPopup: {fileID: 0}
+  JobInfoCloseBtn: {fileID: 0}
   JobSelectPanel: {fileID: 0}
   JobBtns:
   - {fileID: 0}
@@ -111,24 +210,22 @@ MonoBehaviour:
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
-  PlayerJobIcons:
+  SettingsTabBtns:
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
-  PlayerSlotNames:
+  SettingsDetailPanels:
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
   - {fileID: 0}
-  PlayerSlotJobs:
-  - {fileID: 0}
-  - {fileID: 0}
-  - {fileID: 0}
-  - {fileID: 0}
+  SettingsCloseBtn: {fileID: 0}
+  AccountNicknameText: {fileID: 0}
+  _settingsTabActiveColor: {r: 0.24, g: 0.76, b: 0.87, a: 1}
+  _settingsTabInactiveColor: {r: 1, g: 1, b: 1, a: 1}
   SettingsPanel: {fileID: 0}
   LogoutBtn: {fileID: 0}
-  ExitGameBtn: {fileID: 0}
   ProfileBtn: {fileID: 0}
   ProfilePanel: {fileID: 0}
   ProfileNicknameInput: {fileID: 0}

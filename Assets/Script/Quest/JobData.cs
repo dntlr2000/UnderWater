@@ -12,6 +12,7 @@ public class JobData : ScriptableObject
 {
     public JobType jobType;
     public string jobName;
+    public string jobCode;
     public Sprite jobIcon;
     public string description;
 }

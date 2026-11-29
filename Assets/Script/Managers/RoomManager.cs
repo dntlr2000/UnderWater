@@ -89,8 +89,10 @@ public class RoomManager : MonoBehaviourPunCallbacks
         }
 
         RoomRenewal();
-        OutgameCanvasManager.Instance.StartBtn.interactable = PhotonNetwork.IsMasterClient;
-        OutgameCanvasManager.Instance.JobSelectPanel.SetActive(true);
+
+        OutgameCanvasManager canvas = OutgameCanvasManager.Instance;
+        if (canvas.StartBtn != null) canvas.StartBtn.interactable = PhotonNetwork.IsMasterClient;
+        if (canvas.JobSelectPanel != null) canvas.JobSelectPanel.SetActive(true);
 
         RefreshJobButtons();
         RefreshPlayerSlots();
@@ -149,7 +151,10 @@ public class RoomManager : MonoBehaviourPunCallbacks
 
     public override void OnMasterClientSwitched(Photon.Realtime.Player newMasterClient)
     {
-        OutgameCanvasManager.Instance.StartBtn.interactable = PhotonNetwork.IsMasterClient;
+        OutgameCanvasManager canvas = OutgameCanvasManager.Instance;
+        if (canvas != null && canvas.StartBtn != null)
+            canvas.StartBtn.interactable = PhotonNetwork.IsMasterClient;
+
         RefreshReadyGauge();
     }
 
@@ -340,6 +345,7 @@ public class RoomManager : MonoBehaviourPunCallbacks
         for (int i = 0; i < canvas.JobBtns.Length; i++)
         {
             if (canvas.JobBtns[i] == null) continue;
+            if (jobDatas == null || i >= jobDatas.Length) continue;
 
             string thisJobType = jobDatas[i].jobType.ToString();
 
@@ -410,6 +416,7 @@ public class RoomManager : MonoBehaviourPunCallbacks
                     if (jobDatas[j].jobType.ToString() == jobType)
                     {
                         info.JobName = jobDatas[j].jobName;
+                        info.JobCode = jobDatas[j].jobCode;
                         if (OutgameCanvasManager.Instance.JobIcons != null &&
                             j < OutgameCanvasManager.Instance.JobIcons.Length)
                             info.JobIcon = OutgameCanvasManager.Instance.JobIcons[j];
