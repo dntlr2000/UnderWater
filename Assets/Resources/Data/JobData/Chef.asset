@@ -13,6 +13,7 @@ MonoBehaviour:
   m_Name: Chef
   m_EditorClassIdentifier: 
   jobType: 0
-  jobName: Chef
+  jobName: "\uC694\uB9AC\uC0AC"
+  jobCode: AGENT-CHEF
   jobIcon: {fileID: 21300000, guid: 91c4c869eccb14e44a7522169770c9b7, type: 3}
   description: "\uC694\uB9AC\uC0AC"

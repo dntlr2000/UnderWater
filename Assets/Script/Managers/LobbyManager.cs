@@ -24,10 +24,24 @@ public class LobbyManager : MonoBehaviourPunCallbacks
     private string _searchKeyword = string.Empty;
     private int _currentPage = 1;
     private int _selectedIndex = -1;
+    private string _selectedRoomName = string.Empty;
     private string _pendingRoomName = string.Empty;
     #endregion
 
     #region Room List Logic
+
+    public override void OnJoinedLobby()
+    {
+        myList.Clear();
+        ClearRoomSelection();
+        RefreshRoomListUI();
+    }
+
+    private void ClearRoomSelection()
+    {
+        _selectedIndex = -1;
+        _selectedRoomName = string.Empty;
+    }
 
     public override void OnRoomListUpdate(List<RoomInfo> roomList)
     {
@@ -45,7 +59,6 @@ public class LobbyManager : MonoBehaviourPunCallbacks
                 else myList.Add(room);
             }
         }
-        _selectedIndex = -1;
         RefreshRoomListUI();
     }
 
@@ -53,7 +66,7 @@ public class LobbyManager : MonoBehaviourPunCallbacks
     {
         _searchKeyword = keyword != null ? keyword.Trim() : string.Empty;
         _currentPage = 1;
-        _selectedIndex = -1;
+        ClearRoomSelection();
         RefreshRoomListUI();
     }
 
@@ -61,7 +74,7 @@ public class LobbyManager : MonoBehaviourPunCallbacks
     {
         if (_currentPage <= 1) return;
         _currentPage--;
-        _selectedIndex = -1;
+        ClearRoomSelection();
         RefreshRoomListUI();
     }
 
@@ -69,7 +82,7 @@ public class LobbyManager : MonoBehaviourPunCallbacks
     {
         if (_currentPage >= GetMaxPage()) return;
         _currentPage++;
-        _selectedIndex = -1;
+        ClearRoomSelection();
         RefreshRoomListUI();
     }
 
@@ -102,6 +115,7 @@ public class LobbyManager : MonoBehaviourPunCallbacks
         if (canvas == null || canvas.RoomEntries == null) return;
 
         RebuildFiltered();
+        SyncSelectedIndex();
 
         int maxPage = GetMaxPage();
         _currentPage = Mathf.Clamp(_currentPage, 1, maxPage);
@@ -129,12 +143,18 @@ public class LobbyManager : MonoBehaviourPunCallbacks
 
             entry.SetSelected(dataIndex == _selectedIndex);
         }
-
-        if (canvas.RoomPrevBtn != null) canvas.RoomPrevBtn.interactable = _currentPage > 1;
-        if (canvas.RoomNextBtn != null) canvas.RoomNextBtn.interactable = _currentPage < maxPage;
         if (canvas.RoomJoinBtn != null) canvas.RoomJoinBtn.interactable = _selectedIndex >= 0;
 
         canvas.UpdatePageIndicator(_currentPage, maxPage);
+    }
+
+    private void SyncSelectedIndex()
+    {
+        _selectedIndex = string.IsNullOrEmpty(_selectedRoomName)
+            ? -1
+            : _filtered.FindIndex(r => r.Name == _selectedRoomName);
+
+        if (_selectedIndex < 0) _selectedRoomName = string.Empty;
     }
 
     private static string GetCreatedAt(RoomInfo info)
@@ -188,6 +208,7 @@ public class LobbyManager : MonoBehaviourPunCallbacks
     {
         if (string.IsNullOrEmpty(AuthMngr.currentUserId))
         {
+            Debug.LogWarning("[Lobby] LoadGame 중단: currentUserId가 비어 있습니다.");
             CanvasMngr.SetStatus("로그인 정보가 유효하지 않습니다.");
             return;
         }
@@ -197,6 +218,7 @@ public class LobbyManager : MonoBehaviourPunCallbacks
 
         if (loadedSave == null)
         {
+            Debug.LogWarning($"[Lobby] LoadGame 중단: 저장 파일 '{saveRoomName}'을(를) 읽지 못했습니다.");
             CanvasMngr.SetStatus($"저장 파일 '{saveRoomName}'을(를) 찾을 수 없습니다.");
             return;
         }
@@ -248,7 +270,13 @@ public class LobbyManager : MonoBehaviourPunCallbacks
         };
 
         // 3. 방 생성 요청
-        PhotonNetwork.CreateRoom(roomName, options);
+        if (!PhotonNetwork.CreateRoom(roomName, options))
+        {
+            Debug.LogWarning($"[Lobby] CreateRoom 요청 거부: {roomName}, 연결 상태={PhotonNetwork.NetworkClientState}");
+            CanvasMngr.SetStatus("방 생성 요청에 실패했습니다.");
+            return;
+        }
+
         CanvasMngr.SetStatus($"방 생성 요청: {roomName}");
     }
 
@@ -270,7 +298,16 @@ public class LobbyManager : MonoBehaviourPunCallbacks
     // Photon 콜백: 방 생성 실패 시
     public override void OnCreateRoomFailed(short returnCode, string message)
     {
+        Debug.LogWarning($"[Lobby] 방 생성 실패 ({returnCode}): {message}");
         CanvasMngr.SetStatus($"방 생성 실패: {message}");
+    }
+
+    public override void OnJoinRoomFailed(short returnCode, string message)
+    {
+        Debug.LogWarning($"[Lobby] 방 참가 실패 ({returnCode}): {message}");
+        CanvasMngr?.SetStatus($"방 참가 실패: {message}");
+        ClearRoomSelection();
+        RefreshRoomListUI();
     }
     #endregion
 
@@ -381,8 +418,6 @@ public class LobbyManager : MonoBehaviourPunCallbacks
             entry.SetSelected(dataIndex == _saveSelectedIndex);
         }
 
-        if (canvas.SavePrevBtn != null) canvas.SavePrevBtn.interactable = _saveCurrentPage > 1;
-        if (canvas.SaveNextBtn != null) canvas.SaveNextBtn.interactable = _saveCurrentPage < maxPage;
         if (canvas.SaveLoadBtn != null) canvas.SaveLoadBtn.interactable = _saveSelectedIndex >= 0;
 
         canvas.UpdateSavePageIndicator(_saveCurrentPage, maxPage);
@@ -401,6 +436,7 @@ public class LobbyManager : MonoBehaviourPunCallbacks
 
         _saveSelectedIndex = dataIndex;
         RefreshSaveListUI();
+        LoadSelectedSave();
     }
 
     public void LoadSelectedSave()
@@ -435,13 +471,14 @@ public class LobbyManager : MonoBehaviourPunCallbacks
 
         if (dataIndex < 0 || dataIndex >= _filtered.Count)
         {
-            _selectedIndex = -1;
+            ClearRoomSelection();
             RefreshRoomListUI();
             return;
         }
 
-        _selectedIndex = dataIndex;
+        _selectedRoomName = _filtered[dataIndex].Name;
         RefreshRoomListUI();
+        JoinSelectedRoom();
     }
 
     public void JoinSelectedRoom()
@@ -467,7 +504,8 @@ public class LobbyManager : MonoBehaviourPunCallbacks
             return;
         }
 
-        PhotonNetwork.JoinRoom(info.Name);
+        if (!PhotonNetwork.JoinRoom(info.Name))
+            Debug.LogWarning($"[Lobby] JoinRoom 요청 거부: {info.Name}, 연결 상태={PhotonNetwork.NetworkClientState}");
     }
     public void ConfirmPassword(string input)
     {
@@ -501,6 +539,8 @@ public class LobbyManager : MonoBehaviourPunCallbacks
     {
         _pendingRoomName = string.Empty;
         CanvasMngr?.HidePasswordPopup();
+        ClearRoomSelection();
+        RefreshRoomListUI();
     }
 
     private static string GetPasswordHash(RoomInfo info)

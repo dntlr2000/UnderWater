@@ -4,6 +4,8 @@ using TMPro;
 
 public class RoomEntry : MonoBehaviour
 {
+    private const string HighlightName = "Highlight";
+
     [SerializeField] private Button _button;
     [SerializeField] private TMP_Text _nameText;
     [SerializeField] private TMP_Text _createdAtText;
@@ -11,7 +13,14 @@ public class RoomEntry : MonoBehaviour
     [SerializeField] private Image _lockIcon;
     [SerializeField] private GameObject _highlight;
 
-    public Button Button => _button;
+    public Button Button
+    {
+        get
+        {
+            if (_button == null) _button = GetComponent<Button>();
+            return _button;
+        }
+    }
 
     public void SetEmpty()
     {
@@ -30,6 +39,17 @@ public class RoomEntry : MonoBehaviour
 
     public void SetSelected(bool selected)
     {
-        if (_highlight != null) _highlight.SetActive(selected);
+        GameObject highlight = ResolveHighlight();
+        if (highlight != null) highlight.SetActive(selected);
+
+    }
+
+    private GameObject ResolveHighlight()
+    {
+        if (_highlight != null) return _highlight;
+
+        Transform found = transform.Find(HighlightName);
+        if (found != null) _highlight = found.gameObject;
+        return _highlight;
     }
 }

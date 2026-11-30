@@ -10,6 +10,7 @@ public class PlayerInfo
     public string UserId;
     public string Nickname;
     public string JobName;
+    public string JobCode;
     public Sprite JobIcon;
 
     public PlayerInfo() { }

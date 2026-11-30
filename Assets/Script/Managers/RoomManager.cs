@@ -97,8 +97,9 @@ public class RoomManager : MonoBehaviourPunCallbacks
         }
 
         RoomRenewal();
-        OutgameCanvasManager.Instance.StartBtn.interactable = PhotonNetwork.IsMasterClient;
-        OutgameCanvasManager.Instance.JobSelectPanel.SetActive(true);
+        OutgameCanvasManager canvas = OutgameCanvasManager.Instance;
+        if (canvas != null && canvas.StartBtn != null) canvas.StartBtn.interactable = PhotonNetwork.IsMasterClient;
+        if (canvas != null && canvas.JobSelectPanel != null) canvas.JobSelectPanel.SetActive(true);
 
         RefreshJobButtons();
         RefreshPlayerSlots();
@@ -153,24 +154,6 @@ public class RoomManager : MonoBehaviourPunCallbacks
         if (OutgameCanvasManager.Instance?.StartBtn != null)
             OutgameCanvasManager.Instance.StartBtn.interactable = PhotonNetwork.IsMasterClient;
         ApplySavedJobs();
-    }
-
-    // 퇴장하면 이전 방에서 기다리던 선택을 버리고 직업 입력을 비활성화합니다.
-    public override void OnLeftRoom()
-    {
-        ResetPendingJobSelection();
-        ApplySavedJobs();
-        if (OutgameCanvasManager.Instance?.StartBtn != null)
-            OutgameCanvasManager.Instance.StartBtn.interactable = false;
-    }
-
-    // 연결 종료 후 직업 선택과 게임 시작으로 새 네트워크 요청을 보내지 못하게 합니다.
-    public override void OnDisconnected(DisconnectCause cause)
-    {
-        ResetPendingJobSelection();
-        ApplySavedJobs();
-        if (OutgameCanvasManager.Instance?.StartBtn != null)
-            OutgameCanvasManager.Instance.StartBtn.interactable = false;
     }
 
     private void RoomRenewal()
@@ -257,39 +240,6 @@ public class RoomManager : MonoBehaviourPunCallbacks
 
     #region Job Management
 
-    // 현재 방에서 직업 속성을 전송할 수 있는 상태인지 확인합니다.
-    private static bool CanSendJobSelection()
-    {
-        return PhotonNetwork.InRoom && (PhotonNetwork.OfflineMode || PhotonNetwork.IsConnectedAndReady);
-    }
-
-    // Photon 인증 ID를 우선하여 저장과 화면에서 동일한 참가자를 조회합니다.
-    private static string GetPlayerId(Photon.Realtime.Player player)
-    {
-        if (player == null) return "";
-        if (!string.IsNullOrEmpty(player.UserId)) return player.UserId;
-        if (player.IsLocal && AuthManager.Instance != null && !string.IsNullOrEmpty(AuthManager.Instance.currentUserId))
-            return AuthManager.Instance.currentUserId;
-        return !string.IsNullOrEmpty(player.NickName) ? player.NickName : "UnknownUser_" + player.ActorNumber;
-    }
-
-    // 마지막 클릭이 확인되기 전에는 과거 응답 대신 사용자의 최신 선택을 표시합니다.
-    private string GetDisplayedJobType(Photon.Realtime.Player player)
-    {
-        if (player == null) return "";
-        if (player.IsLocal && hasPendingJobSelection) return pendingJobType;
-        if (player.CustomProperties["JobType"] is string job) return job;
-        return SaveMngr?.GetSavedJobType(GetPlayerId(player)) ?? "";
-    }
-
-    // 새 방이나 연결 종료 시 이전 방의 선택 대기 상태를 초기화합니다.
-    private void ResetPendingJobSelection()
-    {
-        hasPendingJobSelection = false;
-        pendingJobType = "";
-        localJobSelectionRevision = 0;
-    }
-
     // 직업과 요청 순번을 한 번에 보내며 같은 값의 재전송을 생략합니다.
     private bool SetLocalPlayerJobProperty(string jobType)
     {
@@ -339,7 +289,6 @@ public class RoomManager : MonoBehaviourPunCallbacks
     }
 
     // 마지막 클릭을 기준으로 선택/취소하며 저장용 RPC를 별도로 중복 전송하지 않습니다.
-
     public void SelectJob(int index)
     {
         if (!CanSendJobSelection())
@@ -502,6 +451,7 @@ public class RoomManager : MonoBehaviourPunCallbacks
                     if (jobDatas[j].jobType.ToString() == jobType)
                     {
                         info.JobName = jobDatas[j].jobName;
+                        info.JobCode = jobDatas[j].jobCode;
                         if (OutgameCanvasManager.Instance.JobIcons != null &&
                             j < OutgameCanvasManager.Instance.JobIcons.Length)
                             info.JobIcon = OutgameCanvasManager.Instance.JobIcons[j];
@@ -528,5 +478,56 @@ public class RoomManager : MonoBehaviourPunCallbacks
     {
         SetLocalPlayerJobProperty(loadedJobType ?? ""); // ★ 변경
         Debug.Log($"[RoomManager] Loaded Job ({loadedJobType}) applied to Photon Custom Properties.");
+    }
+
+    // 퇴장하면 이전 방에서 기다리던 선택을 버리고 직업 입력을 비활성화합니다.
+    public override void OnLeftRoom()
+    {
+        ResetPendingJobSelection();
+        ApplySavedJobs();
+        if (OutgameCanvasManager.Instance?.StartBtn != null)
+            OutgameCanvasManager.Instance.StartBtn.interactable = false;
+    }
+
+    // 연결 종료 후 직업 선택과 게임 시작으로 새 네트워크 요청을 보내지 못하게 합니다.
+    public override void OnDisconnected(DisconnectCause cause)
+    {
+        ResetPendingJobSelection();
+        ApplySavedJobs();
+        if (OutgameCanvasManager.Instance?.StartBtn != null)
+            OutgameCanvasManager.Instance.StartBtn.interactable = false;
+    }
+
+    // 현재 방에서 직업 속성을 전송할 수 있는 상태인지 확인합니다.
+    private static bool CanSendJobSelection()
+    {
+        return PhotonNetwork.InRoom && (PhotonNetwork.OfflineMode || PhotonNetwork.IsConnectedAndReady);
+    }
+
+    // Photon 인증 ID를 우선하여 저장과 화면에서 동일한 참가자를 조회합니다.
+    private static string GetPlayerId(Photon.Realtime.Player player)
+    {
+        if (player == null) return "";
+        if (!string.IsNullOrEmpty(player.UserId)) return player.UserId;
+        if (player.IsLocal && AuthManager.Instance != null && !string.IsNullOrEmpty(AuthManager.Instance.currentUserId))
+            return AuthManager.Instance.currentUserId;
+        return !string.IsNullOrEmpty(player.NickName) ? player.NickName : "UnknownUser_" + player.ActorNumber;
+    }
+
+    // 마지막 클릭이 확인되기 전에는 과거 응답 대신 사용자의 최신 선택을 표시합니다.
+    private string GetDisplayedJobType(Photon.Realtime.Player player)
+    {
+        if (player == null) return "";
+        if (player.IsLocal && hasPendingJobSelection) return pendingJobType;
+        if (player.CustomProperties["JobType"] is string job) return job;
+        return SaveMngr?.GetSavedJobType(GetPlayerId(player)) ?? "";
+    }
+
+    // 새 방이나 연결 종료 시 이전 방의 선택 대기 상태를 초기화합니다.
+    private void ResetPendingJobSelection()
+    {
+        hasPendingJobSelection = false;
+        pendingJobType = "";
+        localJobSelectionRevision = 0;
     }
 }

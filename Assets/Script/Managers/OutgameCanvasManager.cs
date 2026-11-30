@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
@@ -39,6 +40,18 @@ public class OutgameCanvasManager : MonoBehaviour
     [SerializeField] private Sprite _lobbyBackground;
     [SerializeField] private Sprite _listBackground;
     [SerializeField] private Sprite _roomBackground;
+
+    [Header("Popup Blur")]
+    [SerializeField] private RawImage _popupBlurImage;
+    [SerializeField, Range(1, 6)] private int _blurDownsampleSteps = 4;
+    [SerializeField] private bool _flipCapturedY = true;
+
+    private static readonly Vector2 CaptureFlipScale = new Vector2(1f, -1f);
+    private static readonly Vector2 CaptureFlipOffset = new Vector2(0f, 1f);
+
+    private CanvasGroup _popupGroup;
+    private RenderTexture _blurTexture;
+    private Coroutine _blurRoutine;
     #endregion
 
     #region Register UI
@@ -109,9 +122,10 @@ public class OutgameCanvasManager : MonoBehaviour
     public Button RoomPrevBtn;
     public Button RoomNextBtn;
     public RoomEntry[] RoomEntries;
+    [SerializeField] private Transform _roomEntryGroup;
     [SerializeField] private Transform _pageIndicator;
-    [SerializeField] private Color _dotActiveColor = Color.white;
-    [SerializeField] private Color _dotInactiveColor = new Color(1f, 1f, 1f, 0.3f);
+    [SerializeField] private Sprite _dotActiveSprite;    // 채워진 다이아
+    [SerializeField] private Sprite _dotInactiveSprite;  // 비워진 다이아
     #endregion
 
     #region Load Game Panel
@@ -126,6 +140,7 @@ public class OutgameCanvasManager : MonoBehaviour
     public Button SavePrevBtn;
     public Button SaveNextBtn;
     public RoomEntry[] SaveEntries;
+    [SerializeField] private Transform _saveEntryGroup;
     [SerializeField] private Transform _savePageIndicator;
     #endregion
 
@@ -256,7 +271,18 @@ public class OutgameCanvasManager : MonoBehaviour
     private void Awake()
     {
         if (Instance == null) Instance = this;
-        else Destroy(gameObject);
+        else
+        {
+            Destroy(gameObject);
+            return;
+        }
+        RoomEntries = CollectEntries(_roomEntryGroup, RoomEntries);
+        SaveEntries = CollectEntries(_saveEntryGroup, SaveEntries);
+    }
+
+    private void OnDestroy()
+    {
+        ReleaseBlurTexture();
     }
 
     private static void Bind(Button btn, UnityEngine.Events.UnityAction action)
@@ -337,17 +363,7 @@ public class OutgameCanvasManager : MonoBehaviour
         Bind(RoomPrevBtn, RoomPagePrevious);
         Bind(RoomNextBtn, RoomPageNext);
 
-        if (RoomEntries != null)
-        {
-            for (int i = 0; i < RoomEntries.Length; i++)
-            {
-                if (RoomEntries[i] == null || RoomEntries[i].Button == null) continue;
-
-                int slotIndex = i;
-                RoomEntries[i].Button.onClick.AddListener(
-                    () => LobbyManager.Instance?.OnClickRoomButton(slotIndex));
-            }
-        }
+        BindEntries(RoomEntries, slot => LobbyManager.Instance?.OnClickRoomButton(slot));
 
         //불러오기
         Bind(LoadGameBackBtn, ShowLobbyPanelFromList);
@@ -357,17 +373,7 @@ public class OutgameCanvasManager : MonoBehaviour
         Bind(SavePrevBtn, SavePagePrevious);
         Bind(SaveNextBtn, SavePageNext);
 
-        if (SaveEntries != null)
-        {
-            for (int i = 0; i < SaveEntries.Length; i++)
-            {
-                if (SaveEntries[i] == null || SaveEntries[i].Button == null) continue;
-
-                int slotIndex = i;
-                SaveEntries[i].Button.onClick.AddListener(
-                    () => LobbyManager.Instance?.OnClickSaveButton(slotIndex));
-            }
-        }
+        BindEntries(SaveEntries, slot => LobbyManager.Instance?.OnClickSaveButton(slot));
 
         // 방
         AddClick(ChatSendBtn, () =>
@@ -413,6 +419,45 @@ public class OutgameCanvasManager : MonoBehaviour
                 int tabIndex = i;
                 SettingsTabBtns[i].onClick.AddListener(() => SelectSettingsTab(tabIndex));
             }
+        }
+    }
+
+    private static RoomEntry[] CollectEntries(Transform group, RoomEntry[] fallback)
+    {
+        if (group == null) return fallback;
+
+        RoomEntry[] found = group.GetComponentsInChildren<RoomEntry>(true);
+        if (found.Length > 0) return found;
+
+        Debug.LogWarning($"[OutgameCanvas] {group.name} 아래에서 RoomEntry를 찾지 못했습니다.");
+        return fallback;
+    }
+
+    private static void BindEntries(RoomEntry[] entries, UnityEngine.Events.UnityAction<int> onClick)
+    {
+        if (entries == null || onClick == null) return;
+
+        for (int i = 0; i < entries.Length; i++)
+        {
+            RoomEntry entry = entries[i];
+            if (entry == null) continue;
+
+            Button button = entry.Button != null ? entry.Button : entry.GetComponent<Button>();
+            if (button == null)
+            {
+                Debug.LogWarning($"[OutgameCanvas] {entry.name}: Button을 찾지 못했습니다.");
+                continue;
+            }
+
+            if (button.targetGraphic == null || !button.targetGraphic.raycastTarget)
+                Debug.LogWarning($"[OutgameCanvas] {entry.name}: Target Graphic이 없거나 Raycast Target이 꺼져 있습니다.");
+
+            int slotIndex = i;
+            button.onClick.AddListener(() =>
+            {
+                ClearSelection();
+                onClick(slotIndex);
+            });
         }
     }
 
@@ -514,7 +559,82 @@ public class OutgameCanvasManager : MonoBehaviour
         RoomPanel.SetActive(false);
         SettingsPanel.SetActive(false);
         ProfilePanel.SetActive(false);
+        HidePopupLayer();
+    }
+
+    private void ShowPopupLayer()
+    {
+        if (PopupLayer == null) return;
+
+        PopupLayer.SetActive(true);
+        if (_popupBlurImage == null) return;
+
+        if (_popupGroup == null && !PopupLayer.TryGetComponent(out _popupGroup))
+            _popupGroup = PopupLayer.AddComponent<CanvasGroup>();
+
+        _popupGroup.alpha = 0f;
+        _popupBlurImage.enabled = false;
+
+        if (_blurRoutine != null) StopCoroutine(_blurRoutine);
+        _blurRoutine = StartCoroutine(CaptureBlurRoutine());
+    }
+
+    private void HidePopupLayer()
+    {
+        if (_blurRoutine != null)
+        {
+            StopCoroutine(_blurRoutine);
+            _blurRoutine = null;
+        }
+
+        if (_popupGroup != null) _popupGroup.alpha = 1f;
+        ReleaseBlurTexture();
         if (PopupLayer != null) PopupLayer.SetActive(false);
+    }
+
+    private IEnumerator CaptureBlurRoutine()
+    {
+        yield return new WaitForEndOfFrame();
+
+        ReleaseBlurTexture();
+
+        int width = Mathf.Max(1, Screen.width);
+        int height = Mathf.Max(1, Screen.height);
+
+        RenderTexture current = RenderTexture.GetTemporary(width, height, 0);
+        ScreenCapture.CaptureScreenshotIntoRenderTexture(current);
+
+        for (int i = 0; i < _blurDownsampleSteps; i++)
+        {
+            width = Mathf.Max(1, width >> 1);
+            height = Mathf.Max(1, height >> 1);
+
+            RenderTexture next = RenderTexture.GetTemporary(width, height, 0);
+            next.filterMode = FilterMode.Bilinear;
+
+            if (i == 0 && _flipCapturedY)
+                Graphics.Blit(current, next, CaptureFlipScale, CaptureFlipOffset);
+            else
+                Graphics.Blit(current, next);
+
+            RenderTexture.ReleaseTemporary(current);
+            current = next;
+        }
+
+        _blurTexture = current;
+        _popupBlurImage.texture = _blurTexture;
+        _popupBlurImage.enabled = true;
+        if (_popupGroup != null) _popupGroup.alpha = 1f;
+        _blurRoutine = null;
+    }
+
+    private void ReleaseBlurTexture()
+    {
+        if (_popupBlurImage != null) _popupBlurImage.texture = null;
+        if (_blurTexture == null) return;
+
+        RenderTexture.ReleaseTemporary(_blurTexture);
+        _blurTexture = null;
     }
 
     private void SetCurrentTab(string tabName)
@@ -592,7 +712,7 @@ public class OutgameCanvasManager : MonoBehaviour
         HideAllPopups();
         if (PopupLayer == null || CreateRoomPopup == null) return;
 
-        PopupLayer.SetActive(true);
+        ShowPopupLayer();
         CreateRoomPopup.SetActive(true);
         if (PasswordPopup != null) PasswordPopup.SetActive(false);
 
@@ -639,7 +759,7 @@ public class OutgameCanvasManager : MonoBehaviour
         HideAllPopups();
         if (PopupLayer == null || PasswordPopup == null) return;
 
-        PopupLayer.SetActive(true);
+        ShowPopupLayer();
         PasswordPopup.SetActive(true);
         if (CreateRoomPopup != null) CreateRoomPopup.SetActive(false);
 
@@ -653,7 +773,7 @@ public class OutgameCanvasManager : MonoBehaviour
     public void HidePasswordPopup()
     {
         if (PasswordPopup != null) PasswordPopup.SetActive(false);
-        if (PopupLayer != null) PopupLayer.SetActive(false);
+        HidePopupLayer();
     }
 
     public void SetPasswordStatus(string msg, bool isError = false)
@@ -677,7 +797,7 @@ public class OutgameCanvasManager : MonoBehaviour
         if (PasswordPopup != null) PasswordPopup.SetActive(false);
         if (JobInfoPopup != null) JobInfoPopup.SetActive(false);
         if (SettingsPanel != null) SettingsPanel.SetActive(false);
-        if (PopupLayer != null) PopupLayer.SetActive(false);
+        HidePopupLayer();
     }
 
     private void SelectSettingsTab(int index)
@@ -719,21 +839,7 @@ public class OutgameCanvasManager : MonoBehaviour
 
     public void UpdatePageIndicator(int currentPage, int maxPage)
     {
-        if (_pageIndicator == null) return;
-
-        int count = _pageIndicator.childCount;
-        for (int i = 0; i < count; i++)
-        {
-            Transform dot = _pageIndicator.GetChild(i);
-            bool visible = i < maxPage;
-            dot.gameObject.SetActive(visible);
-
-            if (!visible) continue;
-
-            Image image = dot.GetComponent<Image>();
-            if (image != null)
-                image.color = (i == currentPage - 1) ? _dotActiveColor : _dotInactiveColor;
-        }
+        ApplyPageIndicator(_pageIndicator, RoomPrevBtn, RoomNextBtn, currentPage, maxPage);
     }
 
     public void ShowRoomPanel(string roomName)
@@ -759,7 +865,7 @@ public class OutgameCanvasManager : MonoBehaviour
     public void ShowSettingsPanel()
     {
         HideAllPopups();
-        if (PopupLayer != null) PopupLayer.SetActive(true);
+        ShowPopupLayer();
         if (SettingsPanel != null) SettingsPanel.SetActive(true);
 
         if (AccountNicknameText != null && AuthManager.Instance != null)
@@ -830,34 +936,54 @@ public class OutgameCanvasManager : MonoBehaviour
 
     public void UpdateSavePageIndicator(int currentPage, int maxPage)
     {
-        if (_savePageIndicator == null) return;
+        ApplyPageIndicator(_savePageIndicator, SavePrevBtn, SaveNextBtn, currentPage, maxPage);
+    }
 
-        int count = _savePageIndicator.childCount;
-        for (int i = 0; i < count; i++)
+    private void ApplyPageIndicator(Transform dotsRoot, Button prev, Button next, int currentPage, int maxPage)
+    {
+        if (dotsRoot != null)
         {
-            Transform dot = _savePageIndicator.GetChild(i);
-            bool visible = i < maxPage;
-            dot.gameObject.SetActive(visible);
+            for (int i = 0; i < dotsRoot.childCount; i++)
+            {
+                Transform dot = dotsRoot.GetChild(i);
+                bool visible = i < maxPage;
+                dot.gameObject.SetActive(visible);
+                if (!visible) continue;
 
-            if (!visible) continue;
-
-            Image image = dot.GetComponent<Image>();
-            if (image != null)
-                image.color = (i == currentPage - 1) ? _dotActiveColor : _dotInactiveColor;
+                Image image = dot.GetComponent<Image>();
+                if (image != null)
+                    image.sprite = (i == currentPage - 1) ? _dotActiveSprite : _dotInactiveSprite;
+            }
         }
+
+        bool hasMultiplePages = maxPage > 1;
+        SetArrowVisible(prev, hasMultiplePages && currentPage > 1);
+        SetArrowVisible(next, hasMultiplePages && currentPage < maxPage);
+    }
+
+    private static void SetArrowVisible(Button arrow, bool visible)
+    {
+        if (arrow == null) return;
+
+        CanvasGroup group = arrow.GetComponent<CanvasGroup>();
+        if (group == null) group = arrow.gameObject.AddComponent<CanvasGroup>();
+
+        group.alpha = visible ? 1f : 0f;
+        group.interactable = visible;
+        group.blocksRaycasts = visible;
     }
 
     private void ShowJobInfoPopup()
     {
         HideAllPopups();
-        if (PopupLayer != null) PopupLayer.SetActive(true);
+        ShowPopupLayer();
         if (JobInfoPopup != null) JobInfoPopup.SetActive(true);
     }
 
     private void HideJobInfoPopup()
     {
         if (JobInfoPopup != null) JobInfoPopup.SetActive(false);
-        if (PopupLayer != null) PopupLayer.SetActive(false);
+        HidePopupLayer();
     }
 
     private void ShowRoomNameSplash(string roomName)
@@ -951,7 +1077,7 @@ public class OutgameCanvasManager : MonoBehaviour
                 bool hasJob = !string.IsNullOrEmpty(info.JobName) && info.JobName != "직업 없음";
 
                 if (hasJob)
-                    PlayerSlots[i].SetJobSelected(info.Nickname, info.JobName, info.JobIcon);
+                    PlayerSlots[i].SetJobSelected(info.Nickname, info.JobName, info.JobCode, info.JobIcon);
                 else
                     PlayerSlots[i].SetJoinedNoJob(info.Nickname);
             }
