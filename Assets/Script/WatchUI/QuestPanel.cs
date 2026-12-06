@@ -1,4 +1,5 @@
-﻿using System.Collections;
+using System;
+using System.Collections;
 using TMPro;
 using UnityEngine;
 
@@ -6,6 +7,8 @@ public class QuestPanel : WatchPanelBase
 {
     [SerializeField] private Transform _listContainer;
     [SerializeField] private GameObject _entryPrefab;
+
+    public event Action<string> QuestSelected;
 
     private QuestManager manager;
     private Coroutine binding;
@@ -58,7 +61,16 @@ public class QuestPanel : WatchPanelBase
 
             if (titleText != null) titleText.text = quest.title;
             if (statusText != null) statusText.text = GetStatusText(quest);
+            string questId = quest.questID;
+            var button = row.GetComponent<UnityEngine.UI.Button>();
+            if (button != null) button.onClick.AddListener(() => SelectQuest(questId));
         }
+    }
+
+    // 보이는 목록의 선택 ID만 전달하여 오래된 실행 데이터를 상세 화면에 넘기지 않습니다.
+    private void SelectQuest(string questId)
+    {
+        if (isActiveAndEnabled) QuestSelected?.Invoke(questId);
     }
 
     // 목표 달성과 실제 완료 처리를 구분하며 완료 여부는 기존 관리자 판정을 재사용합니다.

@@ -161,7 +161,11 @@ public class Inventory : InventoryFrame
         int quantityToDrop = inventoryData.quantity[index] < amount ? inventoryData.quantity[index] : amount;
         float durabilityToDrop = inventoryData.durability[index];
 
-        RemoveItem(index, quantityToDrop);
+        RemoveItem(index, quantityToDrop); 
+        if (index >= INVENTORY_SIZE && inventoryData.id[index] == -1)
+        {
+            RefreshEquipments();
+        }
 
         if (player == null) player = GetComponent<Player>();
         Transform playerTransform = player.transform;

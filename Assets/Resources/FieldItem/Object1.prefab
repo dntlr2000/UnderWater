@@ -307,6 +307,7 @@ MonoBehaviour:
   durability: -1
   ifPool: 1
   pickupId: 
+  scenePlaced: 0
 --- !u!114 &9103384896578973413
 MonoBehaviour:
   m_ObjectHideFlags: 0
