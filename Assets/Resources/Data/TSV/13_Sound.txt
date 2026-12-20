@@ -1,0 +1,4 @@
+﻿id	category	clips	volume	pitchMin	pitchMax	loop	spatial	minDist	maxDist	cooldown	priority	fadeIn	fadeOut	preload	note
+ui.button.click	Ui	Audio/Sfx/Ui/click_01								0.05	10				
+player.swim.stroke	Player	Audio/Sfx/Player/stroke_01								0.4	5				
+bgm.lobby	Bgm	Audio/Bgm/lobby				TRUE				0	0	1.5	1.5		

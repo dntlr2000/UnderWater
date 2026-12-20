@@ -1,0 +1,49 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6710e6d6eee292d449618b814e10d49e, type: 3}
+  m_Name: AudioBusConfig
+  m_EditorClassIdentifier: 
+  _mixer: {fileID: 24100000, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+  _masterVolumeParam: Vol_Master
+  _buses:
+  - Category: 0
+    Group: {fileID: -6111811043594769070, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+    VolumeParam: Vol_Bgm
+    MaxVoices: 2
+  - Category: 1
+    Group: {fileID: 5651797608312276659, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+    VolumeParam: Vol_Ui
+    MaxVoices: 4
+  - Category: 2
+    Group: {fileID: 8203263358577483783, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+    VolumeParam: Vol_Player
+    MaxVoices: 12
+  - Category: 3
+    Group: {fileID: -3507717847593360148, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+    VolumeParam: Vol_Monster
+    MaxVoices: 10
+  - Category: 4
+    Group: {fileID: -7908520271151484074, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+    VolumeParam: Vol_Interaction
+    MaxVoices: 6
+  - Category: 5
+    Group: {fileID: 871577820134012521, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+    VolumeParam: Vol_Object
+    MaxVoices: 8
+  - Category: 6
+    Group: {fileID: -5345197795647834709, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+    VolumeParam: Vol_Situation
+    MaxVoices: 4
+  - Category: 7
+    Group: {fileID: -2168544837902431408, guid: ffb2969ccb1e36548a566c3d0bfd2738, type: 2}
+    VolumeParam: Vol_Ambience
+    MaxVoices: 6

@@ -18,7 +18,7 @@ public class Menu : MonoBehaviour //메뉴 별로 공통으로 들어가는 버튼들 구현
 
     public void OpenOptions()
     {
-        audioManager.StopBGM();
+        /*audioManager.StopBGM();*/
         optionsPanel.SetActive(true);
     }
 

@@ -1,4 +1,4 @@
-using UnityEngine;
+/*using UnityEngine;
 using System.Collections.Generic;
 
 public enum SoundType
@@ -15,7 +15,7 @@ public class Sound
     public AudioClip clip;
 }
 
-public class AudioManager : MonoBehaviour
+public class SoundManager: MonoBehaviour
 {
     public static AudioManager Instance;
 
@@ -166,3 +166,4 @@ public class AudioManager : MonoBehaviour
         // sfx´Â PlayOneShot¿¡¼­ Á÷Á¢ º¼·ý Àü´ÞµÊ
     }
 }
+*/

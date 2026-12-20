@@ -110,7 +110,7 @@ public class OptionManager : MonoBehaviour
         //playerCamera.MouseSensitivityY = value;
     }
      */
-    public void OnBGMChanged(float value) //슬라이더 변경 시 실시간 반영을 위해
+    /*public void OnBGMChanged(float value) //슬라이더 변경 시 실시간 반영을 위해
     {
         //audioScript.ChangeVolume_BGM(value);
         audioScript.SetVolume(SoundType.BGM, BgmValue);
@@ -119,7 +119,7 @@ public class OptionManager : MonoBehaviour
     {
         //audioScript.ChangeVolume_BGM(value);
         audioScript.SetVolume(SoundType.SFX, SFXValue);
-    }
+    }*/
 
     private void ApplyOptions() //전체 적용
     {
@@ -130,8 +130,8 @@ public class OptionManager : MonoBehaviour
         player.firstViewCamera.MouseSensitivityY = sensivity.y;
 
 
-        audioScript.SetVolume(SoundType.BGM, BgmValue);
-        audioScript.SetVolume(SoundType.SFX, SFXValue);
+        /*audioScript.SetVolume(SoundType.BGM, BgmValue);
+        audioScript.SetVolume(SoundType.SFX, SFXValue);*/
 
         Debug.Log($"설정 적용 완료! : x감도 : {player.firstViewCamera.MouseSensitivityX}, y감도 : {player.firstViewCamera.MouseSensitivityY}");
     }
